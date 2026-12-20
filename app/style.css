@@ -1,6 +1,6 @@
 :root {
   --bg: #15102a; --card: #211a3d; --card2: #2b2350; --line: #3a3166;
-  --tx: #f1eefb; --mu: #a79fcb; --acc: #ffcf4a; --ok: #52d6a0; --warn: #ff9b6a; --vi: #8f74ff;
+  --tx: #f1eefb; --mu: #a79fcb; --acc: #ffcf4a; --ok: #52d6a0; --warn: #ff9b6a; --vi: #6d4fe0;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
