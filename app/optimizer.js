@@ -84,45 +84,79 @@ export function ottimizza(cands, formato, regole, obiettivo, forza = new Set()) 
   const slot = formato.slot;
   const tetto = regole.tettoStelle ?? Infinity;
   const tuttiUguali = slot.every(s => s.includes("*"));
+  const conTetto = Number.isFinite(tetto);
 
-  // Insieme ridotto di candidati per ogni posto: i migliori per punti attesi, più alcuni "a buon mercato"
-  // (punti per stella) quando c'è un tetto di stelle, più quelli forzati.
-  const K = tuttiUguali ? 24 : 9;
+  // Insieme ridotto di candidati per ogni posto: i migliori per punti attesi; con un tetto di stelle anche
+  // i migliori di ogni fascia di stelle (un 2 stelle forte può valere più di un 4 stelle medio); più i forzati.
   const perSlot = slot.map(s => {
     const ok = cands.filter(c => ammessa(c, s));
-    const scelti = new Set(ok.slice(0, K));
-    if (Number.isFinite(tetto)) {
-      [...ok].sort((a, b) => b.m / Math.max(a.stelle, 0.5) - a.m / Math.max(b.stelle, 0.5))
-        .slice(0, tuttiUguali ? 10 : 4).forEach(c => scelti.add(c));
+    const scelti = new Set(ok.slice(0, tuttiUguali ? 20 : 9));
+    if (conTetto) {
+      const fasce = new Map();
+      for (const c of ok) {
+        const f = Math.round(c.stelle * 2), n = fasce.get(f) || 0;
+        if (n < (tuttiUguali ? 9 : 4)) { scelti.add(c); fasce.set(f, n + 1); }
+      }
     }
     ok.filter(c => forza.has(c.gs)).forEach(c => scelti.add(c));
-    return [...scelti];
+    return [...scelti].sort((a, b) => b.m - a.m);
   });
-  const indice = new Map(cands.map((c, i) => [c, i]));
+  const mom = new Map(cands.map(c => [c, momenti(c)]));
+  const minStelle = perSlot.map(l => l.reduce((m, c) => Math.min(m, c.stelle), Infinity));
+  const resto = minStelle.map((_, i) => minStelle.slice(i).reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0));
+  resto.push(0);
+  const nForza = forza.size;
 
-  let best = null;
+  // Limite superiore per tagliare i rami (posti tutti uguali, lista ordinata per punti attesi):
+  // con k carte ancora da scegliere dopo la posizione j, la media può crescere al massimo della somma
+  // delle k successive e la varianza al massimo di k volte la varianza più alta.
+  const pool = tuttiUguali ? perSlot[0] : null;
+  const posPool = pool ? new Map(pool.map((c, j) => [c, j])) : null;
+  const vMax = pool ? pool.reduce((a, c) => Math.max(a, mom.get(c)[1]), 0) : 0;
+  const sommaDopo = (j, k) => { let t = 0; for (let x = j + 1; x <= j + k && x < pool.length; x++) t += mom.get(pool[x])[0]; return t; };
+  const potaVia = (j, k, media, varianza) => {
+    if (!pool || obiettivo == null || k === 0) return false;
+    const mu = media + sommaDopo(j, k);
+    // sotto l'obiettivo la probabilità cresce con la varianza (si prende la massima possibile),
+    // sopra cala (si prende la minima, cioè quella attuale)
+    const vv = mu < obiettivo ? varianza + k * vMax : varianza;
+    const pk = Math.round(probabilita(mu, vv, obiettivo) * 1000);
+    return pk < bestP || (pk === bestP && mu <= bestM);
+  };
+
+  let best = null, bestP = -1, bestM = -1;
   const scelta = [];
   const usati = new Set();
-  const minStelle = perSlot.map(l => Math.min(...l.map(c => c.stelle), Infinity));
-  const resto = minStelle.map((_, i) => minStelle.slice(i).reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0));
 
-  const visita = (i, stelle, ultimo) => {
+  const visita = (i, stelle, media, varianza, ultimo, forzati) => {
     if (i === slot.length) {
-      if ([...forza].some(gs => !usati.has(gs))) return;
-      const r = valuta(scelta, { capitano: regole.capitano, obiettivo });
-      if (!best || meglio(r, best)) best = { ...r, carte: [...scelta] };
+      if (forzati < nForza) return;
+      if (regole.capitano) { // il capitano cambia i conti: valutazione completa (solo calcio, pochi casi)
+        const r = valuta(scelta, { capitano: regole.capitano, obiettivo });
+        if (!best || meglio(r, best)) best = { ...r, carte: [...scelta] };
+        return;
+      }
+      const p = probabilita(media, varianza, obiettivo);
+      const pk = p == null ? 0 : Math.round(p * 1000);
+      if (pk > bestP || (pk === bestP && media > bestM)) {
+        bestP = pk; bestM = media;
+        best = { carte: [...scelta], capitano: null, media, sd: Math.sqrt(varianza), stelle, prob: p };
+      }
       return;
     }
     for (const c of perSlot[i]) {
       if (usati.has(c.gs)) continue;
-      if (tuttiUguali && indice.get(c) <= ultimo) continue; // evita le permutazioni
+      if (tuttiUguali && posPool.get(c) <= ultimo) continue; // evita le permutazioni
       const s = stelle + c.stelle;
-      if (s + (resto[i + 1] || 0) > tetto) continue;
+      if (s + resto[i + 1] > tetto + 1e-9) continue;
+      const [m, v] = mom.get(c);
       usati.add(c.gs); scelta.push(c);
-      visita(i + 1, s, indice.get(c));
+      const j = tuttiUguali ? posPool.get(c) : -1;
+      if (!regole.capitano && potaVia(j, slot.length - i - 1, media + m, varianza + v)) { scelta.pop(); usati.delete(c.gs); continue; }
+      visita(i + 1, s, media + m, varianza + v, j, forzati + (forza.has(c.gs) ? 1 : 0));
       scelta.pop(); usati.delete(c.gs);
     }
   };
-  visita(0, 0, -1);
+  visita(0, 0, 0, 0, -1, 0);
   return best;
 }

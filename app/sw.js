@@ -1,6 +1,7 @@
 // Cache dell'app per l'uso offline; i dati vengono sempre presi freschi quando c'è rete.
-const CACHE = "sorarecoach-v2";
-const SHELL = ["./", "index.html", "style.css", "app.js", "optimizer.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
+const CACHE = "sorarecoach-v3";
+const SHELL = ["./", "index.html", "style.css", "app.js", "optimizer.js", "manifest.webmanifest", "icon-180.png", "icon-512.png",
+  "fonts/barlow-condensed-600-latin.woff2", "fonts/barlow-condensed-700-latin.woff2"];
 
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

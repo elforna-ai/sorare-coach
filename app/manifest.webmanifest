@@ -3,8 +3,8 @@
   "short_name": "Sorare Coach",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#15102a",
-  "theme_color": "#15102a",
+  "background_color": "#120d26",
+  "theme_color": "#120d26",
   "icons": [
     { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
