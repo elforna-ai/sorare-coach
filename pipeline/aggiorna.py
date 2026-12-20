@@ -1,6 +1,7 @@
 """Scarica da Sorare carte, tabellone Arcade, partite e forma dei giocatori; scrive app/data.json.
 
-Uso:  python pipeline/aggiorna.py
+Uso:  python pipeline/aggiorna.py            (completo: rilegge forma e infortuni di tutti i giocatori)
+      python pipeline/aggiorna.py --rapido   (solo carte nuove, giocatori nuovi e partite: ~3 minuti)
 Configurazione: pipeline/config.json  ({"utente": "...", "sport": ["FOOTBALL", "NBA"], "giornate": 3})
 Cache: cache/carte_<SPORT>.json (edizione e giocatore di ogni carta: non cambiano, si scaricano una volta).
 """
@@ -112,12 +113,21 @@ def scarica_carte(utente, sport):
     return [dict(slug=s, **cache[s]) for s in slugs if s in cache]
 
 
-def scarica_giocatori(slug_giocatori):
-    out = {}
-    for gruppo in sorare.a_gruppi(sorted(slug_giocatori), 28):
-        for g in sorare.query(Q_GIOC, {"s": gruppo})["players"]:
-            out[g["slug"]] = g
-    return out
+def scarica_giocatori(slug_giocatori, sport, rapido=False):
+    """Forma, stelle, club e infortuni dei giocatori. Restano in cache/giocatori_<SPORT>.json:
+    l'aggiornamento rapido scarica solo i giocatori nuovi (carte appena trovate nei pacchetti)."""
+    percorso = os.path.join(CACHE, f"giocatori_{sport}.json")
+    cache = leggi_json(percorso, {})
+    da_scaricare = sorted(s for s in slug_giocatori if not rapido or s not in cache)
+    log(f"  giocatori: {len(slug_giocatori)}, da scaricare {len(da_scaricare)}")
+    adesso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        for gruppo in sorare.a_gruppi(da_scaricare, 28):
+            for g in sorare.query(Q_GIOC, {"s": gruppo})["players"]:
+                cache[g["slug"]] = {"d": g, "t": adesso}
+    finally:
+        scrivi_json(percorso, cache)  # anche se si interrompe, i giocatori già scaricati restano
+    return {s: cache[s]["d"] for s in slug_giocatori if s in cache}
 
 
 def scarica_giornata(sport, data):
@@ -139,7 +149,7 @@ def scarica_giornata(sport, data):
     return squadre
 
 
-def aggiorna_sport(utente, sport, n_giornate):
+def aggiorna_sport(utente, sport, n_giornate, rapido=False):
     log(f"== {sport}")
     cs = sorare.query(Q_SET, {"sp": sport})["cardSet"]["currentSet"]
     u = sorare.query(Q_BOARD, {"u": utente, "sp": sport})["user"]
@@ -153,8 +163,7 @@ def aggiorna_sport(utente, sport, n_giornate):
 
     carte = scarica_carte(utente, sport)
     carte = [c for c in carte if c["g"] and c["set"] == cs["slug"]]  # solo carte del Set in corso
-    giocatori = scarica_giocatori({c["g"] for c in carte})
-    log(f"  {len(giocatori)} giocatori")
+    giocatori = scarica_giocatori({c["g"] for c in carte}, sport, rapido)
 
     oggi = cs["currentMatchday"]
     date = sorted(m["date"] for m in cs["matchdays"] if m["date"] >= oggi)[:n_giornate]
@@ -196,15 +205,21 @@ def aggiorna_sport(utente, sport, n_giornate):
 
 def main():
     t0 = time.time()
+    rapido = "--rapido" in sys.argv or os.environ.get("RAPIDO", "").lower() == "true"
+    log("Aggiornamento " + ("rapido (solo carte e giocatori nuovi)" if rapido else "completo"))
     cfg = leggi_json(os.path.join(ROOT, "pipeline", "config.json"), {})
     utente = os.environ.get("SORARE_UTENTE") or cfg["utente"]
     percorso = os.path.join(ROOT, "app", "data.json")
     vecchio = leggi_json(percorso, {}).get("sport", {})
     dati = {"aggiornato": datetime.now(timezone.utc).isoformat(timespec="seconds"), "utente": utente,
-            "sport": {}, "errori": {}}
+            "modo": "rapido" if rapido else "completo", "repo": cfg.get("repo"), "sport": {}, "errori": {}}
+    if rapido:  # data dell'ultimo aggiornamento completo (forma e infortuni)
+        dati["completo"] = leggi_json(percorso, {}).get("completo")
+    else:
+        dati["completo"] = dati["aggiornato"]
     for sport in cfg.get("sport", ["FOOTBALL", "NBA"]):
         try:
-            dati["sport"][sport] = aggiorna_sport(utente, sport, cfg.get("giornate", 3))
+            dati["sport"][sport] = aggiorna_sport(utente, sport, cfg.get("giornate", 3), rapido)
         except sorare.ErroreAPI as e:
             log(f"  ERRORE {sport}: {e}")
             dati["errori"][sport] = str(e)[:300]

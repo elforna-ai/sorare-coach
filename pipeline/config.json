@@ -1,5 +1,9 @@
 {
   "utente": "albsvs",
-  "sport": ["FOOTBALL", "NBA"],
-  "giornate": 3
+  "sport": [
+    "FOOTBALL",
+    "NBA"
+  ],
+  "giornate": 3,
+  "repo": "elforna-ai/sorare-coach"
 }

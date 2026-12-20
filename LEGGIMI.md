@@ -17,11 +17,20 @@ le 5 carte con la probabilità più alta di superare l'obiettivo della tappa del
 ## Aggiornare i dati
 
 ```
-python pipeline/aggiorna.py
+python pipeline/aggiorna.py            # completo: forma e infortuni di tutti i giocatori (~8 minuti)
+python pipeline/aggiorna.py --rapido   # solo carte nuove, giocatori nuovi e partite (~3 minuti)
 ```
 
 Senza chiave l'API di Sorare accetta 20 richieste al minuto, quindi un aggiornamento dura alcuni minuti.
-Su GitHub lo fa da solo quattro volte al giorno (`.github/workflows/aggiorna.yml`).
+Su GitHub (`.github/workflows/aggiorna.yml`) parte da solo: completo alle ~8:15, 12:15, 17:15, 22:15 e
+rapido alle ~10:45, 14:45, 19:45, 0:45 (ora italiana, d'inverno). Circa 45 minuti di GitHub Actions al giorno.
+
+### Tasto ↻ nell'app
+
+Dopo aver aperto dei pacchetti, il tasto ↻ in alto fa partire l'aggiornamento rapido su GitHub, ne mostra
+l'avanzamento e ricarica i dati quando ha finito. La prima volta chiede un token GitHub *fine-grained* con
+accesso al solo repository `sorare-coach` e il solo permesso **Actions: Read and write**; resta salvato
+nel telefono (localStorage) e si può rimuovere dalla stessa schermata.
 Una chiave API (gratuita, da sorare.com/settings/developer) messa nel secret `SORARE_APIKEY` lo rende molto più veloce.
 
 ## Regole usate

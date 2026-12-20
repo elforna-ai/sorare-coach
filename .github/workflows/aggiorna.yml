@@ -2,11 +2,22 @@ name: Aggiorna dati e pubblica
 
 on:
   schedule:
-    - cron: "17 7 * * *"   # ~8:15 in Italia: partite della notte (NBA) concluse
-    - cron: "17 11 * * *"  # ~12:15: prima delle partite di calcio del pomeriggio
+    # completi (forma e infortuni di tutti i giocatori, ~8 minuti); orari UTC, in Italia +1
+    - cron: "17 7 * * *"   # ~8:15: partite NBA della notte concluse
+    - cron: "17 11 * * *"  # ~12:15: prima del calcio del pomeriggio
     - cron: "17 16 * * *"  # ~17:15: infortuni del giorno
-    - cron: "17 21 * * *"  # ~22:15: ultimi aggiornamenti prima delle partite NBA
+    - cron: "17 21 * * *"  # ~22:15: prima delle partite NBA
+    # rapidi (solo carte nuove dai pacchetti e giocatori nuovi, ~3 minuti)
+    - cron: "47 9 * * *"   # ~10:45
+    - cron: "47 13 * * *"  # ~14:45
+    - cron: "47 18 * * *"  # ~19:45
+    - cron: "47 23 * * *"  # ~0:45
   workflow_dispatch:
+    inputs:
+      rapido:
+        description: "Solo carte e giocatori nuovi (più veloce)"
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -42,6 +53,8 @@ jobs:
       - name: Scarica i dati da Sorare
         env:
           SORARE_APIKEY: ${{ secrets.SORARE_APIKEY }}
+          # rapido se chiesto dal tasto dell'app o se è uno degli orari ":47"
+          RAPIDO: ${{ inputs.rapido == true || (github.event_name == 'schedule' && startsWith(github.event.schedule, '47 ')) }}
         run: python pipeline/aggiorna.py
 
       - name: Salva la cache
