@@ -46,7 +46,7 @@ body {
     radial-gradient(1px 1px at 88% 61%, #fff4 50%, transparent 51%),
     radial-gradient(1.2px 1.2px at 7% 79%, #fff5 50%, transparent 51%),
     radial-gradient(1px 1px at 47% 88%, #fff4 50%, transparent 51%),
-    radial-gradient(120% 60% at 50% -10%, #2a1f5c 0%, transparent 60%),
+    linear-gradient(180deg, #1a1436 0, transparent 320px),
     var(--ink);
   background-attachment: fixed;
   -webkit-tap-highlight-color: transparent;
@@ -110,7 +110,7 @@ main { padding: 14px 16px; max-width: 640px; margin: 0 auto; }
 /* ---------- oracolo: luna della probabilità */
 .oracolo { position: relative; display: grid; grid-template-columns: 104px 1fr; gap: 16px; align-items: center; padding: 16px;
   border-radius: 20px; margin-bottom: 14px; overflow: hidden;
-  background: radial-gradient(140% 120% at 0% 0%, #3b2b86 0%, #231a4b 55%, #1b1538 100%);
+  background: linear-gradient(160deg, #2c2163 0%, #1f1844 100%);
   border: 1px solid #ffffff14; box-shadow: 0 10px 30px -12px #000a; }
 .oracolo::after { content: ""; position: absolute; inset: 6px; border-radius: 15px; border: 1px solid #f2c14e2e; pointer-events: none; }
 .luna { width: 104px; height: 104px; display: block; overflow: visible; }
@@ -226,7 +226,7 @@ main { padding: 14px 16px; max-width: 640px; margin: 0 auto; }
 
 /* ---------- apertura: si disegna la stella nella luna */
 #splash { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 16px;
-  background: radial-gradient(90% 60% at 50% 40%, #2a1f5c 0%, var(--ink) 70%);
+  background: var(--ink);
   transition: opacity 260ms ease-out, visibility 0s linear 260ms; animation: sp-failsafe 0s linear 3.5s forwards; }
 #splash.out { opacity: 0; visibility: hidden; }
 .sp-mark { width: 132px; height: 132px; overflow: visible; }
