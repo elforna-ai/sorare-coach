@@ -1,0 +1,220 @@
+"""Scarica da Sorare carte, tabellone Arcade, partite e forma dei giocatori; scrive app/data.json.
+
+Uso:  python pipeline/aggiorna.py
+Configurazione: pipeline/config.json  ({"utente": "...", "sport": ["FOOTBALL", "NBA"], "giornate": 3})
+Cache: cache/carte_<SPORT>.json (edizione e giocatore di ogni carta: non cambiano, si scaricano una volta).
+"""
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import modello  # noqa: E402
+import sorare  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE = os.path.join(ROOT, "cache")
+
+# Formato della formazione. Calcio: quello classico di Sorare (POR, DIF, CEN, ATT + uno di movimento);
+# l'API non lo espone per Arcade, quindi è segnato come "non verificato" nell'app.
+FORMATI = {
+    "FOOTBALL": {"slot": [["Goalkeeper"], ["Defender"], ["Midfielder"], ["Forward"],
+                          ["Defender", "Midfielder", "Forward"]],
+                 "nomi": ["POR", "DIF", "CEN", "ATT", "EXTRA"], "verificato": False},
+    "NBA": {"slot": [["*"]] * 5, "nomi": ["", "", "", "", ""], "verificato": True},
+}
+
+Q_SET = """query($sp: Sport!){ cardSet { currentSet(sport: $sp) { name slug endDate currentMatchday
+  matchdays { date } availableCompetitions { name } } } }"""
+
+Q_BOARD = """query($u: String!, $sp: Sport!){ user(slug: $u) { nickname setBoard(mode: CAREER, sport: $sp) {
+  title steps { level target state ... on CareerStep {
+    displayedTypedRules { key descriptions { title items { title } } }
+    engineConfiguration { captain specialEditionCards } } } } } }"""
+
+Q_SLUG = """query($u: String!, $sp: Sport!, $c: String){ user(slug: $u) {
+  cards(first: 50, after: $c, sport: $sp) { nodes { slug } pageInfo { endCursor hasNextPage } } } }"""
+
+Q_CARTE = """query($s: [String!]!){ anyCards(slugs: $s){ slug cardEditionName anyPlayer { slug } cardSet { slug } } }"""
+
+Q_GIOC = """query($s: [String!]!){ players(slugs: $s){ slug displayName anyPositions activeClub { slug name }
+  stars: gameplayTierStars(gameMode: SET) l10: averageScore(type: LAST_TEN_PLAYED_SO5_AVERAGE_SCORE)
+  l15: averageScore(type: LAST_FIFTEEN_SO5_AVERAGE_SCORE) s: rawPlayerGameScores(last: 15)
+  activeInjuries { kind status expectedEndDate } activeSuspensions { id } } }"""
+
+Q_CASA = """query($sp: Sport!, $d: ISO8601Date!){ cardSet { currentSet(sport: $sp) {
+  competitionGames(matchday: $d) { games { id date homeTeam { slug } } } } } }"""
+Q_FUORI = """query($sp: Sport!, $d: ISO8601Date!){ cardSet { currentSet(sport: $sp) {
+  competitionGames(matchday: $d) { competition { name } games { id awayTeam { slug } } } } } }"""
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def leggi_json(percorso, predef):
+    try:
+        with open(percorso, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return predef
+
+
+def scrivi_json(percorso, dati, **kw):
+    os.makedirs(os.path.dirname(percorso), exist_ok=True)
+    tmp = percorso + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dati, f, ensure_ascii=False, **kw)
+    os.replace(tmp, percorso)
+
+
+def regole_tappa(passo):
+    """Capitano, tetto di stelle e competizioni ammesse, lette dalle regole della tappa."""
+    eng = passo.get("engineConfiguration") or {}
+    regole = {"capitano": eng.get("captain"), "tettoStelle": None, "competizioni": [], "testi": []}
+    for r in passo.get("displayedTypedRules") or []:
+        for d in r.get("descriptions") or []:
+            voci = [i["title"] for i in d.get("items") or []]
+            regole["testi"].append({"titolo": d["title"], "voci": voci})
+            if r["key"] == "AverageScores":
+                m = re.search(r"(\d+)\s*stars?", d["title"], re.I)
+                if m:
+                    regole["tettoStelle"] = int(m.group(1))
+            if r["key"] == "Competitions":
+                regole["competizioni"] = voci
+    bonus = {}
+    for e in (eng.get("specialEditionCards") or {}).get("editions", []):
+        for nome in e.get("edition_names", []):
+            bonus[nome] = e["bonus"]
+    return regole, bonus
+
+
+def scarica_carte(utente, sport):
+    slugs, cur = [], None
+    while True:
+        d = sorare.query(Q_SLUG, {"u": utente, "sp": sport, "c": cur})["user"]["cards"]
+        slugs += [n["slug"] for n in d["nodes"]]
+        if not d["pageInfo"]["hasNextPage"]:
+            break
+        cur = d["pageInfo"]["endCursor"]
+    percorso = os.path.join(CACHE, f"carte_{sport}.json")
+    cache = leggi_json(percorso, {})
+    nuove = [s for s in slugs if s not in cache]
+    log(f"  {len(slugs)} carte, {len(nuove)} nuove da scaricare")
+    for gruppo in sorare.a_gruppi(nuove, 50):
+        for c in sorare.query(Q_CARTE, {"s": gruppo})["anyCards"]:
+            cache[c["slug"]] = {"ed": c["cardEditionName"], "g": (c["anyPlayer"] or {}).get("slug"),
+                                "set": (c["cardSet"] or {}).get("slug")}
+    scrivi_json(percorso, cache)
+    return [dict(slug=s, **cache[s]) for s in slugs if s in cache]
+
+
+def scarica_giocatori(slug_giocatori):
+    out = {}
+    for gruppo in sorare.a_gruppi(sorted(slug_giocatori), 28):
+        for g in sorare.query(Q_GIOC, {"s": gruppo})["players"]:
+            out[g["slug"]] = g
+    return out
+
+
+def scarica_giornata(sport, data):
+    casa = sorare.query(Q_CASA, {"sp": sport, "d": data})["cardSet"]["currentSet"]["competitionGames"]
+    fuori = sorare.query(Q_FUORI, {"sp": sport, "d": data})["cardSet"]["currentSet"]["competitionGames"]
+    trasf = {}
+    for cg in fuori:
+        for g in cg["games"]:
+            trasf[g["id"]] = (g["awayTeam"]["slug"], cg["competition"]["name"])
+    squadre = {}
+    for cg in casa:
+        for g in cg["games"]:
+            if g["id"] not in trasf:
+                continue
+            ospite, comp = trasf[g["id"]]
+            h = g["homeTeam"]["slug"]
+            squadre[h] = {"ora": g["date"], "avv": ospite, "casa": True, "comp": comp}
+            squadre[ospite] = {"ora": g["date"], "avv": h, "casa": False, "comp": comp}
+    return squadre
+
+
+def aggiorna_sport(utente, sport, n_giornate):
+    log(f"== {sport}")
+    cs = sorare.query(Q_SET, {"sp": sport})["cardSet"]["currentSet"]
+    u = sorare.query(Q_BOARD, {"u": utente, "sp": sport})["user"]
+    if not u:
+        raise sorare.ErroreAPI(f"utente {utente!r} non trovato")
+    board = u["setBoard"] or {"title": "", "steps": []}
+    passi = board["steps"]
+    attuale = next((p for p in passi if p["state"] not in ("CLAIMED", "LOCKED")), None) \
+        or next((p for p in passi if p["state"] == "LOCKED"), None) or (passi[-1] if passi else {})
+    regole, bonus = regole_tappa(attuale)
+
+    carte = scarica_carte(utente, sport)
+    carte = [c for c in carte if c["g"] and c["set"] == cs["slug"]]  # solo carte del Set in corso
+    giocatori = scarica_giocatori({c["g"] for c in carte})
+    log(f"  {len(giocatori)} giocatori")
+
+    oggi = cs["currentMatchday"]
+    date = sorted(m["date"] for m in cs["matchdays"] if m["date"] >= oggi)[:n_giornate]
+    giornate = []
+    for d in date:
+        squadre = scarica_giornata(sport, d)
+        disp = {}
+        for slug, g in giocatori.items():
+            club = (g.get("activeClub") or {}).get("slug")
+            if club in squadre:
+                f, nota = modello.disponibilita(g.get("activeInjuries"), g.get("activeSuspensions"),
+                                                squadre[club]["ora"])
+                if f < 1:
+                    disp[slug] = [f, nota]
+        giornate.append({"data": d, "squadre": squadre, "disp": disp})
+        log(f"  giornata {d}: {len(squadre) // 2} partite")
+
+    out_g = {}
+    for slug, g in giocatori.items():
+        p, mu, sd = modello.stima(g.get("s"), g.get("l10"), g.get("l15"))
+        club = g.get("activeClub") or {}
+        out_g[slug] = {"n": g["displayName"], "pos": g["anyPositions"], "club": club.get("slug"),
+                       "clubN": club.get("name"), "stelle": g.get("stars"), "l10": g.get("l10"),
+                       "l15": g.get("l15"), "ultimi": (g.get("s") or [])[:5], "p": p, "mu": mu, "sd": sd}
+    return {
+        "set": {"nome": cs["name"], "fine": cs["endDate"], "oggi": oggi,
+                "competizioni": [c["name"] for c in cs["availableCompetitions"]]},
+        "tabellone": {"titolo": board["title"],
+                      "tappe": [{"livello": p["level"], "obiettivo": p["target"], "stato": p["state"]} for p in passi],
+                      "attuale": attuale.get("level")},
+        "regole": regole,
+        "formato": FORMATI[sport],
+        "bonus": bonus,
+        "giornate": giornate,
+        "carte": [[c["slug"], c["g"], c["ed"]] for c in carte],
+        "giocatori": out_g,
+    }
+
+
+def main():
+    t0 = time.time()
+    cfg = leggi_json(os.path.join(ROOT, "pipeline", "config.json"), {})
+    utente = os.environ.get("SORARE_UTENTE") or cfg["utente"]
+    percorso = os.path.join(ROOT, "app", "data.json")
+    vecchio = leggi_json(percorso, {}).get("sport", {})
+    dati = {"aggiornato": datetime.now(timezone.utc).isoformat(timespec="seconds"), "utente": utente,
+            "sport": {}, "errori": {}}
+    for sport in cfg.get("sport", ["FOOTBALL", "NBA"]):
+        try:
+            dati["sport"][sport] = aggiorna_sport(utente, sport, cfg.get("giornate", 3))
+        except sorare.ErroreAPI as e:
+            log(f"  ERRORE {sport}: {e}")
+            dati["errori"][sport] = str(e)[:300]
+            if sport in vecchio:  # tieni i dati dell'ultimo aggiornamento riuscito
+                dati["sport"][sport] = vecchio[sport]
+    scrivi_json(percorso, dati, separators=(",", ":"))
+    log(f"Fatto in {time.time() - t0:.0f}s con {sorare.chiamate} richieste a Sorare")
+    if not dati["sport"]:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

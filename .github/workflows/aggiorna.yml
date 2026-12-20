@@ -1,0 +1,73 @@
+name: Aggiorna dati e pubblica
+
+on:
+  schedule:
+    - cron: "17 7 * * *"   # ~8:15 in Italia: partite della notte (NBA) concluse
+    - cron: "17 11 * * *"  # ~12:15: prima delle partite di calcio del pomeriggio
+    - cron: "17 16 * * *"  # ~17:15: infortuni del giorno
+    - cron: "17 21 * * *"  # ~22:15: ultimi aggiornamenti prima delle partite NBA
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Recupera carte già scaricate e ultimi dati
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            cache
+            app/data.json
+          key: sorare-cache-${{ github.run_id }}
+          restore-keys: sorare-cache-
+
+      - name: Scarica i dati da Sorare
+        env:
+          SORARE_APIKEY: ${{ secrets.SORARE_APIKEY }}
+        run: python pipeline/aggiorna.py
+
+      - name: Salva la cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            cache
+            app/data.json
+          key: sorare-cache-${{ github.run_id }}
+
+      - name: Test
+        run: node --test test/*.mjs
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: app
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

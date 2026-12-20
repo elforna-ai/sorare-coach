@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sorare Coach">
+<meta name="theme-color" content="#1a1430">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<title>Sorare Coach</title>
+</head>
+<body>
+<header class="top">
+  <h1 class="brand"><span class="logo" aria-hidden="true">★</span>Sorare Coach</h1>
+  <div class="seg" role="tablist" aria-label="Sport">
+    <button role="tab" data-sport="FOOTBALL" class="on">Calcio</button>
+    <button role="tab" data-sport="NBA">NBA</button>
+  </div>
+</header>
+<main id="view"></main>
+<nav class="tabs" aria-label="Sezioni">
+  <button data-tab="form" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 12h16"/><circle cx="12" cy="12" r="3"/></svg>Formazione</button>
+  <button data-tab="carte"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="12" height="17" rx="2"/><path d="M9 7h4M9 11h4"/><path d="M19 6v14a1 1 0 0 1-1 1H8"/></svg>Carte</button>
+  <button data-tab="info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Regole</button>
+</nav>
+<div id="sheet" class="sheet hidden"><div class="sheet-body" role="dialog" aria-modal="true"></div></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
