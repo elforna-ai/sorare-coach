@@ -1,5 +1,4 @@
 import { candidati, ottimizza, sigla, momenti } from "./optimizer.js";
-import * as agg from "./aggiorna.js";
 
 const $ = s => document.querySelector(s);
 const view = $("#view");
@@ -187,14 +186,14 @@ function renderInfo(sp) {
     <p>Per ogni tuo giocatore che gioca nella giornata stima la probabilità che scenda in campo (quante partite recenti ha giocato, infortuni e squalifiche) e i punti che fa se gioca (media delle ultime partite, le più recenti contano di più). Moltiplica per il bonus della carta e, nel calcio, aggiunge il bonus capitano alla carta migliore.</p>
     <p>Tra le formazioni valide sceglie quella con la probabilità più alta di superare l'obiettivo della tappa selezionata; a parità, quella con più punti attesi.</p>
     <p class="nota">Limiti: non conosce le formazioni ufficiali del giorno né l'avversario; un titolare dato in panchina va escluso a mano.</p></section>`;
-  const aggData = new Date(DATI.aggiornato);
+  const agg = new Date(DATI.aggiornato);
   const compl = DATI.completo ? new Date(DATI.completo).toLocaleString("it-IT", fusoRoma) : "–";
   html += `<section class="box"><h2>Dati</h2><p>Utente Sorare: <b>${esc(DATI.utente)}</b></p>
-    <p>Carte aggiornate: ${aggData.toLocaleString("it-IT", fusoRoma)}${DATI.modo === "rapido" ? " (rapido)" : ""}</p>
+    <p>Carte aggiornate: ${agg.toLocaleString("it-IT", fusoRoma)}</p>
     <p>Forma e infortuni aggiornati: ${compl}</p>
-    <p class="nota">Automatico: completo 4 volte al giorno (circa 8:15, 12:15, 17:15, 22:15) e rapido 4 volte (circa 10:45, 14:45, 19:45, 0:45). Dopo aver aperto dei pacchetti usa il tasto ↻ in alto.</p>
+    <p class="nota">Si aggiorna da solo 8 volte al giorno: le carte nuove dei pacchetti compaiono entro 2–3 ore.</p>
     ${Object.entries(DATI.errori || {}).map(([k, v]) => `<p class="warn">Ultimo aggiornamento ${esc(k)} non riuscito: ${esc(v)}</p>`).join("")}
-    <button class="btn" id="agg2">Aggiorna le carte ora</button> <button class="btn ghost" id="ricarica">Ricarica dati</button></section>`;
+    <button class="btn" id="ricarica">Ricarica dati</button></section>`;
   view.innerHTML = html;
 }
 
@@ -246,85 +245,5 @@ document.addEventListener("click", e => {
   else if (b.matches("li.carta")) apriScheda(b.dataset.gs);
 });
 
-
-// ---- Aggiornamento dal telefono (tasto ↻) ----
-const banner = $("#banner");
-function mostraBanner(testo, tipo = "") {
-  banner.className = "banner " + tipo;
-  banner.innerHTML = testo;
-}
-const nascondiBanner = () => banner.className = "banner hidden";
-let timer = null;
-
-function apriAggiorna() {
-  const repo = agg.repoApp(DATI?.repo);
-  const body = $("#sheet .sheet-body");
-  const t = agg.token();
-  const quando = DATI ? new Date(DATI.aggiornato).toLocaleString("it-IT", { ...fusoRoma, dateStyle: "short", timeStyle: "short" }) : "–";
-  const link = `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent("Sorare Coach")}&description=${encodeURIComponent("Tasto Aggiorna dell'app")}&target_name=${encodeURIComponent(repo.split("/")[0] || "")}&expires_in=none&actions=write`;
-  body.innerHTML = `<h2>Aggiorna le carte</h2>
-    <p class="sub">Ultimo aggiornamento: ${quando}. Scarica le carte nuove dei pacchetti (calcio e NBA) e i loro giocatori: circa 3 minuti.</p>
-    ${t ? `<div class="azioni"><button class="btn" data-a="via">Aggiorna ora</button><button class="btn ghost" data-a="chiudi">Chiudi</button></div>
-      <p class="nota">Token GitHub salvato su questo telefono · <button class="link" data-a="toglitoken">rimuovi</button></p>`
-    : `<p>Per farlo partire da qui serve, una volta sola, un token GitHub:</p>
-      <ol class="passi">
-        <li><a href="${link}" target="_blank" rel="noopener">Apri la pagina per creare il token</a> (accedi a GitHub se serve).</li>
-        <li>Resource owner: <b>${esc(repo.split("/")[0] || "il tuo account")}</b>. Repository access: <b>Only select repositories</b> → <b>${esc(repo.split("/")[1] || "sorare-coach")}</b>.</li>
-        <li>Permissions → Repository permissions → <b>Actions: Read and write</b> (nient'altro). Scadenza: quella che preferisci.</li>
-        <li>Generate token, copialo e incollalo qui sotto.</li>
-      </ol>
-      <input class="campo" id="tok" type="password" autocomplete="off" placeholder="github_pat_…">
-      <div class="azioni"><button class="btn" data-a="salva">Salva e aggiorna</button><button class="btn ghost" data-a="chiudi">Chiudi</button></div>
-      <p class="nota">Il token resta solo su questo telefono e permette soltanto di avviare gli aggiornamenti di questa app.</p>`}`;
-  body.onclick = async e => {
-    const a = e.target.closest("[data-a]")?.dataset.a;
-    if (!a) return;
-    if (a === "chiudi") return $("#sheet").classList.add("hidden");
-    if (a === "toglitoken") { agg.salvaToken(""); return apriAggiorna(); }
-    if (a === "salva") {
-      const v = $("#tok").value.trim();
-      if (!v) return;
-      agg.salvaToken(v);
-    }
-    $("#sheet").classList.add("hidden");
-    try {
-      if (!repo) throw new Error("Non so quale repository aggiornare.");
-      mostraBanner("Avvio l'aggiornamento su GitHub…");
-      await agg.avvia(repo);
-      segui();
-    } catch (err) {
-      mostraBanner(esc(err.message), "err");
-    }
-  };
-  $("#sheet").classList.remove("hidden");
-}
-
-async function segui() {
-  clearTimeout(timer);
-  if (!agg.inCorso()) { $("#agg").classList.remove("gira"); return; }
-  $("#agg").classList.add("gira");
-  let r;
-  try { r = await agg.controlla(); } catch (err) { r = { stato: "errore", msg: err.message }; agg.dimentica(); }
-  if (!r) { $("#agg").classList.remove("gira"); return; }
-  if (r.stato === "attesa" || r.stato === "in corso") {
-    mostraBanner(`Aggiornamento ${r.stato === "attesa" ? "in coda" : "in corso"}${r.minuti ? ` da ${r.minuti} min` : ""} (di solito 3–4 minuti)…`);
-    timer = setTimeout(segui, 15000);
-    return;
-  }
-  $("#agg").classList.remove("gira");
-  if (r.stato === "fatto") {
-    const prima = DATI?.aggiornato;
-    await carica(true);
-    mostraBanner(DATI?.aggiornato !== prima ? "Carte aggiornate ✓" : "Aggiornamento finito: i dati nuovi arrivano entro un paio di minuti, poi in Regole tocca «Ricarica dati».", "ok");
-    setTimeout(nascondiBanner, 8000);
-  } else {
-    mostraBanner(`${esc(r.msg || "Aggiornamento non riuscito.")}${r.url ? ` <a href="${r.url}" target="_blank" rel="noopener">Dettagli</a>` : ""}`, "err");
-  }
-}
-
-$("#agg").addEventListener("click", () => agg.inCorso() ? segui() : apriAggiorna());
-document.addEventListener("click", e => { if (e.target.id === "agg2") apriAggiorna(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && agg.inCorso()) segui(); });
-
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
-carica().then(segui);
+carica();

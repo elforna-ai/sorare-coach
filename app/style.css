@@ -82,16 +82,3 @@ main { padding: 12px 14px; max-width: 640px; margin: 0 auto; }
 .sheet-body { background: var(--card); width: 100%; max-width: 640px; border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
 .sheet-body h2 { margin: 0; }
 .azioni { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.agg { margin-left: auto; width: 36px; height: 36px; border-radius: 10px; background: var(--card); display: grid; place-items: center; }
-.agg svg { width: 20px; height: 20px; fill: none; stroke: var(--tx); stroke-width: 2; stroke-linecap: round; }
-.agg.gira svg { animation: gira 1.2s linear infinite; stroke: var(--acc); }
-@keyframes gira { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .agg.gira svg { animation: none; } }
-.banner { max-width: 640px; width: calc(100% - 28px); margin: 10px auto 0; padding: 9px 12px; border-radius: 12px; font-size: 13px; background: var(--card2); }
-.banner.hidden { display: none; }
-.banner.ok { background: #1d4a3a; }
-.banner.err { background: #5a2a22; }
-.campo { width: 100%; background: var(--bg); color: var(--tx); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font: inherit; margin-top: 6px; }
-.passi { padding-left: 18px; margin: 6px 0; font-size: 13px; }
-.passi li { margin: 3px 0; }
-.sheet-body a { color: var(--acc); }
