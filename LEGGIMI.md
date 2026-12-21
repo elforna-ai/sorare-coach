@@ -54,3 +54,21 @@ Il bonus capitano si somma al bonus della carta (non verificato).
   probabilità più alta che la somma superi l'obiettivo (approssimazione normale); a parità, più punti attesi.
 
 Nell'app si può escludere un giocatore (es. dato in panchina) o tenerlo fisso.
+
+## Picker
+
+- NBA "Daily Picker": un giocatore che superi il suo L10 di 7 punti e faccia almeno 20 punti
+  (regola dallo screenshot dell'app Sorare). Probabilità = gioca × P(punti ≥ max(L10+7, 20)).
+- Calcio "Picker giocatore decisivo": almeno un'azione decisiva positiva (gol, assist, rigore procurato,
+  salvataggio sulla linea, ultimo uomo, rigore parato: `positiveDecisiveStats`). Media per partita giocata
+  nelle ultime 15 (`playerGameScores`, 4 giocatori per richiesta: solo i 48 attaccanti/centrocampisti più forti in
+  campo nella giornata del club, cache 20 ore), P = gioca × (1 − e^(−media)).
+- Calcio, sfida 100 punti (pacchetto argento): P(punteggio ≥ 100) con la stessa stima dei punti.
+
+## Notifiche
+
+`pipeline/notifiche.py` gira dopo ogni aggiornamento e manda con ntfy (canale in `pipeline/notifiche.json`, lo stesso
+di Dunk Coach; il secret `NTFY_TOPIC` ha la precedenza): il riepilogo del mattino (una volta al giorno, dalle 8),
+tappa della scalata superata o ripartita (cambia l'obiettivo), club che sale di tappa. Lo stato è in
+`cache/notifiche.json`. Il riepilogo usa `pipeline/riepilogo.mjs`, con lo stesso ottimizzatore dell'app.
+Prova: `python pipeline/notifiche.py --prova`; messaggio di prova: `python pipeline/notifiche.py --messaggio "ciao"`.

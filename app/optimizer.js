@@ -162,3 +162,18 @@ export function ottimizza(cands, formato, regole, obiettivo, forza = new Set()) 
   visita(0, 0, 0, 0, -1, 0);
   return best;
 }
+
+// ---------- Picker (un solo giocatore)
+// NBA "Daily Picker": deve superare il suo L10 di 7 punti e fare almeno 20 punti.
+// Calcio "Picker giocatore decisivo": almeno un'azione decisiva (stima: media per partita, eventi di Poisson).
+export function probPicker(sport, c) {
+  if (sport === "NBA") {
+    const soglia = Math.max((c.g.l10 ?? c.mu) + 7, 20);
+    return { p: c.p * (1 - Phi((soglia - c.mu) / c.sd)), soglia };
+  }
+  const dec = c.g.dec;
+  if (!dec) return null;
+  return { p: c.p * (1 - Math.exp(-dec[0])), azioni: dec[1], giocate: dec[2] };
+}
+// Calcio: un giocatore che fa 100 punti vale un pacchetto argento
+export const prob100 = c => c.p * (1 - Phi((100 - c.mu) / c.sd));

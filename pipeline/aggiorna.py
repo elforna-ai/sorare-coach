@@ -155,6 +155,44 @@ def scarica_giornata(sport, data):
     return squadre
 
 
+Q_DECISIVI = """query($s: [String!]!){ players(slugs: $s){ slug playerGameScores(last: 15){
+  ... on PlayerGameScore { score positiveDecisiveStats { statValue } } } } }"""
+PRIOR_DECISIVI = {"Forward": 0.45, "Midfielder": 0.22, "Defender": 0.08, "Goalkeeper": 0.03}
+
+
+def azioni_decisive(giocatori, slug_oggi, n_max=48):
+    """Calcio, Picker giocatore decisivo: azioni decisive positive (gol, assist, rigore procurato,
+    salvataggio sulla linea, ultimo uomo, rigore parato) per partita giocata nelle ultime 15.
+    Costa ~1/4 di richiesta a giocatore: solo i più forti tra attaccanti e centrocampisti in campo
+    nella giornata del club, con cache di 20 ore in cache/decisivi.json."""
+    percorso = os.path.join(CACHE, "decisivi.json")
+    cache = leggi_json(percorso, {})
+    adesso = datetime.now(timezone.utc)
+    scelti = sorted((s for s in slug_oggi if s in giocatori and
+                     set(giocatori[s].get("anyPositions") or []) & {"Forward", "Midfielder"}),
+                    key=lambda s: -(giocatori[s].get("l15") or 0))[:n_max]
+    da_fare = [s for s in scelti if s not in cache or
+               adesso - datetime.fromisoformat(cache[s]["t"]) > timedelta(hours=20)]
+    log(f"  azioni decisive: {len(scelti)} giocatori, da scaricare {len(da_fare)}")
+    try:
+        for gruppo in sorare.a_gruppi(da_fare, 4):
+            for g in sorare.query(Q_DECISIVI, {"s": gruppo})["players"]:
+                giocate = [x for x in g["playerGameScores"] if x and (x.get("score") or 0) > 0]
+                azioni = sum(sum(st["statValue"] for st in x["positiveDecisiveStats"]) for x in giocate)
+                cache[g["slug"]] = {"t": adesso.isoformat(timespec="seconds"), "azioni": azioni, "giocate": len(giocate)}
+    finally:
+        scrivi_json(percorso, cache)
+    out = {}
+    for s in scelti:
+        if s in cache:
+            pos = (giocatori[s].get("anyPositions") or ["Midfielder"])[0]
+            c = cache[s]
+            # media per partita giocata, avvicinata a quella tipica del ruolo quando le partite sono poche
+            out[s] = [round((c["azioni"] + 3 * PRIOR_DECISIVI.get(pos, 0.2)) / (c["giocate"] + 3), 3),
+                      c["azioni"], c["giocate"]]
+    return out
+
+
 def partite_giorni(sport, date):
     """Partite dei giorni richiesti. Restano in cache/partite_<SPORT>.json: i giorni oltre domani
     si riscaricano solo se il dato ha più di 12 ore (i calendari cambiano di rado)."""
@@ -221,6 +259,12 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
                          "club": d in giorni_club, "scalata": d in giorni_scalata})
         log(f"  giornata {d}: {len(squadre) // 2} partite")
 
+    decisivi = {}
+    if sport == "FOOTBALL":
+        club_oggi = {c for d in giorni_club for c in partite[d]}
+        in_campo = [s for s, g in giocatori.items() if (g.get("activeClub") or {}).get("slug") in club_oggi]
+        decisivi = azioni_decisive(giocatori, in_campo)
+
     out_g = {}
     for slug, g in giocatori.items():
         p, mu, sd = modello.stima(g.get("s"), g.get("l10"), g.get("l15"))
@@ -228,6 +272,8 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
         out_g[slug] = {"n": g["displayName"], "pos": g["anyPositions"], "club": club.get("slug"),
                        "clubN": club.get("name"), "stelle": g.get("stars"), "l10": g.get("l10"),
                        "l15": g.get("l15"), "ultimi": (g.get("s") or [])[:5], "p": p, "mu": mu, "sd": sd}
+        if slug in decisivi:
+            out_g[slug]["dec"] = decisivi[slug]  # [azioni per partita stimate, azioni, partite giocate]
     return {
         "set": {"nome": cs["name"], "fine": cs["endDate"], "oggi": oggi,
                 "competizioni": [c["name"] for c in cs["availableCompetitions"]]},

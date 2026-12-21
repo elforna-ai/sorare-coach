@@ -57,6 +57,13 @@ jobs:
           RAPIDO: ${{ inputs.rapido == true || (github.event_name == 'schedule' && startsWith(github.event.schedule, '47 ')) }}
         run: python pipeline/aggiorna.py
 
+      # riepilogo del mattino e avvisi (tappa superata, club che sale) con ntfy
+      - name: Notifiche
+        continue-on-error: true
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python pipeline/notifiche.py
+
       - name: Salva la cache
         if: always()
         uses: actions/cache/save@v4

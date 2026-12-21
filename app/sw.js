@@ -1,5 +1,5 @@
 // Cache dell'app per l'uso offline; i dati vengono sempre presi freschi quando c'è rete.
-const CACHE = "sorarecoach-v4";
+const CACHE = "sorarecoach-v5";
 const SHELL = ["./", "index.html", "style.css", "app.js", "optimizer.js", "manifest.webmanifest", "icon-180.png", "icon-512.png",
   "fonts/barlow-condensed-600-latin.woff2", "fonts/barlow-condensed-700-latin.woff2"];
 

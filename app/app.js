@@ -1,4 +1,4 @@
-import { candidati, ottimizza, sigla, momenti } from "./optimizer.js";
+import { candidati, ottimizza, sigla, momenti, probPicker as pPicker, prob100 } from "./optimizer.js";
 
 const $ = s => document.querySelector(s);
 const view = $("#view");
@@ -11,7 +11,7 @@ const ridotto = matchMedia("(prefers-reduced-motion: reduce)");
 let DATI = null;
 const stato = JSON.parse(localStorage.getItem("sc-stato") || "{}");
 stato.sport ||= "FOOTBALL";
-if (!["club", "scalata", "info"].includes(stato.tab)) stato.tab = "club";
+if (!["club", "scalata", "picker", "info"].includes(stato.tab)) stato.tab = "club";
 stato.g ||= {};          // giorno scelto: { "SPORT|modo": "AAAA-MM-GG" }
 delete stato.tappa; delete stato.filtroCarte;
 stato.escludi ||= {};    // { sport: [slug giocatore] }
@@ -123,6 +123,7 @@ function render() {
   ultimaScena = scena;
   if (stato.tab === "club") renderClub(sp);
   else if (stato.tab === "scalata") renderScalata(sp);
+  else if (stato.tab === "picker") renderPicker(sp);
   else renderInfo(sp);
 }
 
@@ -292,13 +293,67 @@ function renderScalata(sp) {
   animaLuna(r.prob ?? 0);
 }
 
+// ---------- PICKER: un solo giocatore, sfida giornaliera
+// NBA "Daily Picker": deve superare il suo L10 di 7 punti e fare almeno 20 punti.
+// Calcio "Picker giocatore decisivo": deve fare almeno un'azione decisiva.
+const PICKER = {
+  NBA: { titolo: "Daily Picker", regola: "Un giocatore che superi il suo L10 di 7 punti e faccia almeno 20 punti." },
+  FOOTBALL: { titolo: "giocatore decisivo", regola: "Un giocatore che faccia un'azione decisiva: gol, assist, rigore procurato, salvataggio sulla linea, intervento da ultimo uomo o rigore parato." },
+};
+function probPicker(sp, c) {
+  const r = pPicker(stato.sport, c);
+  if (!r) return null;
+  return { p: r.p, info: stato.sport === "NBA" ? `deve fare ${num(r.soglia)}+ punti (L10 ${num(c.g.l10)})` : `${num(r.azioni)} azioni decisive in ${r.giocate} partite giocate` };
+}
+// Calcio: un giocatore che fa 100 punti vale un pacchetto argento
+function sfida100(sp, cands) {
+  const top = cands.map(c => ({ c, p: prob100(c) })).sort((a, b) => b.p - a.p).slice(0, 5);
+  return `<h3 class="sotto">Sfida 100 punti <span>pacchetto argento</span></h3>
+    <ul class="lista compatta">${top.map(({ c, p }, i) => `<li class="carta" data-gs="${esc(c.gs)}" style="--i:${i}" tabindex="0" role="button" aria-label="${esc(c.nome)}: dettagli">
+      <div class="slot">${i + 1}</div>
+      <div class="who"><div class="nome">${esc(c.nome)}</div><div class="sub">${esc(c.g.clubN || "")} · media ${num(c.mu)} se gioca · ${ora(c.partita.ora)}</div></div>
+      <div class="pts"><b>${pct(p)}</b><small>di fare 100</small></div></li>`).join("")}</ul>
+    <p class="nota"><span>100 punti sono rarissimi: sono le probabilità dei tuoi giocatori più adatti oggi.</span></p>`;
+}
+
+function renderPicker(sp) {
+  const P = PICKER[stato.sport];
+  const [g] = giorniModo(sp, "club");
+  let html = `<div class="intesta"><h2>Picker <span>${esc(P.titolo)}</span></h2><p>${esc(P.regola)}</p></div>`;
+  if (!g) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Nessuna partita da giocare oggi o domani.</div>`; return; }
+  const { cands, iniziate } = calcola(sp, [g], null);
+  html += `<p class="quando">${icona("star")}<span>${partiteTxt(g, iniziate)}</span></p>`;
+  const lista_ = cands.map(c => ({ c, r: probPicker(sp, c) })).filter(x => x.r).sort((a, b) => b.r.p - a.r.p).slice(0, 10);
+  if (!lista_.length) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Nessun dato per il picker oggi: arriva con il prossimo aggiornamento.</div>`; return; }
+  const [primo] = lista_;
+  html += `<section class="oracolo" aria-label="Probabilità del giocatore consigliato">
+      ${luna(primo.r.p)}
+      <div class="verdetto"><span class="pct">${pct(primo.r.p).replace("%", "<small>%</small>")}</span>
+        <div class="di">consigliato: <b>${esc(primo.c.nome)}</b></div><div class="msg">${esc(verdetto(primo.r.p))}</div></div>
+    </section>
+    <ul class="lista">${lista_.map(({ c, r }, i) => {
+      const pt = c.partita;
+      return `<li class="carta${i === 0 ? " cap" : ""}" data-gs="${esc(c.gs)}" style="--i:${i}" tabindex="0" role="button" aria-label="${esc(c.nome)}: dettagli">
+        <div class="slot">${i + 1}</div>
+        <div class="who"><div class="nome">${esc(c.nome)}</div>
+          <div class="sub">${pt.casa ? "vs" : "@"} ${esc(nomeClub(sp, pt.avv))} · ${ora(pt.ora)}</div>
+          <div class="sub"><span>${esc(r.info)}</span>${c.nota ? `<span class="warn">${icona("alert")}${esc(c.nota)}</span>` : ""}</div></div>
+        <div class="pts"><b>${pct(r.p)}</b><small>gioca ${pct(c.p)}</small></div></li>`;
+    }).join("")}</ul>
+    ${stato.sport === "FOOTBALL" ? sfida100(sp, cands) : ""}
+    <p class="nota"><span>${stato.sport === "NBA" ? "Stima dai punteggi recenti: probabilità che giochi e superi la soglia." : "Stima dalle azioni decisive delle ultime 15 partite (solo attaccanti e centrocampisti più in forma)."} Se Sorare chiede anche altro nella sfida, dimmelo.</span></p>`;
+  view.innerHTML = html;
+  animaLuna(primo.r.p);
+}
+
 function renderInfo(sp) {
   const fine = new Date(sp.set.fine);
   const giorni = Math.ceil((fine - Date.now()) / 864e5);
   let html = `<section class="box"><h2>Le due formazioni</h2>
     <p><b>Club</b>: la partita giornaliera con il tuo club${sp.club ? ` (${esc(sp.club.nome)}, ${sp.club.membri} membri)` : ""}. Contano solo le partite del giorno e i punti di tutti si sommano: l'app sceglie la formazione con più punti attesi.</p>
     <p><b>Scalata</b>: il tuo percorso personale a tappe. Puoi mescolare giocatori di partite di giorni diversi: l'app considera le partite dei prossimi 7 giorni ammessi da Sorare e, per ogni giocatore, la sua partita migliore.</p>
-    <p>Le regole della formazione (ruoli, stelle, capitano, bonus) sono le stesse.</p></section>`;
+    <p>Le regole della formazione (ruoli, stelle, capitano, bonus) sono le stesse.</p>
+    <p><b>Picker</b>: la sfida giornaliera con un solo giocatore. L'app mette in ordine i tuoi giocatori in campo oggi per probabilità di riuscita.</p></section>`;
   html += `<section class="box"><h2>Regole lette da Sorare</h2>
     ${sp.regole.testi.map(t => `<h3>${esc(t.titolo)}</h3><ul>${t.voci.map(v => `<li>${esc(v)}</li>`).join("")}</ul>`).join("")}
     <h3>Formazione</h3><p>${sp.formato.nomi.some(Boolean) ? "Portiere, difensore, centrocampista, attaccante + un extra di movimento" : sp.formato.nomi.length + " giocatori di qualsiasi ruolo"}${sp.regole.tettoStelle ? `, al massimo ${sp.regole.tettoStelle} stelle in tutto` : ""}.</p>
@@ -314,7 +369,10 @@ function renderInfo(sp) {
     <p>Carte aggiornate: ${agg.toLocaleString("it-IT", fusoRoma)}<br>Forma e infortuni: ${compl}</p>
     <p class="nota"><span>Si aggiorna da solo 8 volte al giorno: le carte nuove dei pacchetti compaiono entro 2–3 ore.</span></p>
     ${Object.entries(DATI.errori || {}).map(([k, v]) => `<p class="warn">${icona("alert")}Ultimo aggiornamento ${esc(k)} non riuscito: ${esc(v)}</p>`).join("")}
-    <button class="btn" id="ricarica">Ricarica dati</button></section>`;
+    <button class="btn" id="ricarica">Ricarica dati</button></section>
+    <section class="box"><h2>Notifiche</h2>
+    <p>Arrivano con l'app gratuita <b>ntfy</b>, sullo stesso canale di Dunk Coach: <b>dunkcoach-uggm72ix7xq6sz</b>. Se lo usi già, non devi fare niente.</p>
+    <p>Ogni mattina verso le 8: club, picker e scalata di calcio e NBA. Inoltre un avviso quando superi una tappa della scalata, quando la scalata riparte e quando il tuo club sale di tappa.</p></section>`;
   view.innerHTML = html;
 }
 
