@@ -100,3 +100,29 @@ test("NBA: stessa probabilità della forza bruta su dati casuali (tetto e obiett
     assert.equal(Math.round(r.prob * 1000), migliore, `prova ${prova}`);
   }
 });
+
+test("Club (senza obiettivo): massimo dei punti attesi come la forza bruta", () => {
+  let seme = 11;
+  const rnd = () => (seme = (seme * 16807) % 2147483647) / 2147483647;
+  for (let prova = 0; prova < 15; prova++) {
+    const giocatori = {}, carte = [];
+    for (let i = 0; i < 18; i++) {
+      const stelle = 1 + Math.floor(rnd() * 5);
+      giocatori["g" + i] = { n: "G" + i, pos: ["basketball_guard"], club: "a", stelle,
+        p: 0.5 + rnd() / 2, mu: 10 + stelle * 6 + rnd() * 20, sd: 5 + rnd() * 10 };
+      carte.push(["c" + i, "g" + i, "std"]);
+    }
+    const cands = candidati({ carte, giocatori, bonus: {} }, { squadre: { a: {} }, disp: {} });
+    const r = ottimizza(cands, { slot: Array(5).fill(["*"]) }, { tettoStelle: 16 }, null);
+    let migliore = -1;
+    const L = cands, n = L.length;
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++)
+      for (let d = c + 1; d < n; d++) for (let e = d + 1; e < n; e++) {
+        const x = [L[a], L[b], L[c], L[d], L[e]];
+        if (x.reduce((s, y) => s + y.stelle, 0) > 16) continue;
+        migliore = Math.max(migliore, valuta(x).media);
+      }
+    assert.ok(Math.abs(r.media - migliore) < 1e-6, `prova ${prova}`);
+    assert.equal(r.prob, null);
+  }
+});

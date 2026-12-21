@@ -31,8 +31,16 @@ Lette dall'API di Sorare per la tappa in corso (`setBoard` → `displayedTypedRu
 obiettivo della tappa, bonus capitano (calcio: +50%), tetto di stelle (NBA: 16), bonus delle edizioni delle carte,
 competizioni ammesse. Le partite di ogni giornata vengono da `cardSet.currentSet.competitionGames`.
 
-Non verificato: il formato della formazione nel calcio (POR, DIF, CEN, ATT + un extra di movimento) è quello classico
-di Sorare; l'API non lo espone per Arcade. Nell'NBA si assume nessun vincolo di ruolo.
+Formato della formazione (verificato il 21/12/2026 da `user.setLiveTasksTrackStep` → `So5AppearancesRule.appearances`):
+calcio POR, DIF, CEN, ATT + un extra di movimento; NBA 5 giocatori di qualsiasi ruolo.
+
+Due formazioni per sport:
+- **Club** (squad): solo le partite della giornata in corso; i punti dei membri si sommano (blog Sorare NBA "Divination"),
+  quindi l'app massimizza i punti attesi. L'obiettivo della tappa del club non è leggibile senza login.
+- **Scalata** (tabellone "Hot Streaks"): i giorni ammessi e i tentativi rimasti vengono da
+  `setLiveTasksTrackStep { pickableDays remainingLineupsCount maxLineupsCount }`; l'app calcola ogni giorno ammesso
+  e consiglia quello con la probabilità più alta di superare l'obiettivo.
+- **Player Pick**: non ancora presente; le sue regole (`DecisivePlayerPickerTask`) si leggono solo da utente collegato.
 Il bonus capitano si somma al bonus della carta (non verificato).
 
 ## Come sceglie

@@ -10,7 +10,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modello  # noqa: E402
@@ -24,7 +24,7 @@ CACHE = os.path.join(ROOT, "cache")
 FORMATI = {
     "FOOTBALL": {"slot": [["Goalkeeper"], ["Defender"], ["Midfielder"], ["Forward"],
                           ["Defender", "Midfielder", "Forward"]],
-                 "nomi": ["POR", "DIF", "CEN", "ATT", "EXTRA"], "verificato": False},
+                 "nomi": ["POR", "DIF", "CEN", "ATT", "EXTRA"], "verificato": True},
     "NBA": {"slot": [["*"]] * 5, "nomi": ["", "", "", "", ""], "verificato": True},
 }
 
@@ -35,6 +35,12 @@ Q_BOARD = """query($u: String!, $sp: Sport!){ user(slug: $u) { nickname setBoard
   title steps { level target state ... on CareerStep {
     displayedTypedRules { key descriptions { title items { title } } }
     engineConfiguration { captain specialEditionCards } } } } } }"""
+
+# Tappa in corso della scalata: giorni giocabili e tentativi (vite) rimasti; club (squad) dell'utente
+Q_TAPPA = """query($u: String!, $sp: Sport!, $tz: String!){ user(slug: $u) {
+  squad(sport: $sp) { name membersCount currentStepLevel }
+  setLiveTasksTrackStep(sport: $sp) { ... on ThresholdPickerTask { target maxLineupsCount remainingLineupsCount
+    pickableDays(first: 30, timeZone: $tz) { nodes { date } } } } } }"""
 
 Q_SLUG = """query($u: String!, $sp: Sport!, $c: String){ user(slug: $u) {
   cards(first: 50, after: $c, sport: $sp) { nodes { slug } pageInfo { endCursor hasNextPage } } } }"""
@@ -149,6 +155,28 @@ def scarica_giornata(sport, data):
     return squadre
 
 
+def partite_giorni(sport, date):
+    """Partite dei giorni richiesti. Restano in cache/partite_<SPORT>.json: i giorni oltre domani
+    si riscaricano solo se il dato ha più di 12 ore (i calendari cambiano di rado)."""
+    percorso = os.path.join(CACHE, f"partite_{sport}.json")
+    cache = leggi_json(percorso, {})
+    adesso = datetime.now(timezone.utc)
+    domani = (adesso + timedelta(days=1)).date().isoformat()
+    out = {}
+    try:
+        for d in date:
+            c = cache.get(d)
+            vecchio = not c or d <= domani or adesso - datetime.fromisoformat(c["t"]) > timedelta(hours=12)
+            if vecchio:
+                c = {"t": adesso.isoformat(timespec="seconds"), "squadre": scarica_giornata(sport, d)}
+                cache[d] = c
+            out[d] = c["squadre"]
+    finally:
+        oggi = adesso.date().isoformat()
+        scrivi_json(percorso, {d: v for d, v in cache.items() if d >= oggi})
+    return out
+
+
 def aggiorna_sport(utente, sport, n_giornate, rapido=False):
     log(f"== {sport}")
     cs = sorare.query(Q_SET, {"sp": sport})["cardSet"]["currentSet"]
@@ -165,20 +193,32 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
     carte = [c for c in carte if c["g"] and c["set"] == cs["slug"]]  # solo carte del Set in corso
     giocatori = scarica_giocatori({c["g"] for c in carte}, sport, rapido)
 
+    t = sorare.query(Q_TAPPA, {"u": utente, "sp": sport, "tz": "Europe/Rome"})["user"]
+    tappa = t.get("setLiveTasksTrackStep") or {}
+    squad = t.get("squad")
     oggi = cs["currentMatchday"]
-    date = sorted(m["date"] for m in cs["matchdays"] if m["date"] >= oggi)[:n_giornate]
+    tutte = sorted(m["date"] for m in cs["matchdays"] if m["date"] >= oggi)
+    # Club: la giornata in corso e la successiva (se oggi le partite sono già iniziate)
+    giorni_club = tutte[:2]
+    # Scalata: i giorni che Sorare permette per la tappa in corso (i primi 7)
+    giorni_scalata = [n["date"] for n in (tappa.get("pickableDays") or {}).get("nodes", [])][:7]
+    if not giorni_scalata:
+        giorni_scalata = tutte[:n_giornate]
+    date = sorted(set(giorni_club) | set(giorni_scalata))
+    partite = partite_giorni(sport, date)
     giornate = []
     for d in date:
-        squadre = scarica_giornata(sport, d)
+        squadre = partite[d]
         disp = {}
         for slug, g in giocatori.items():
-            club = (g.get("activeClub") or {}).get("slug")
-            if club in squadre:
+            c = (g.get("activeClub") or {}).get("slug")
+            if c in squadre:
                 f, nota = modello.disponibilita(g.get("activeInjuries"), g.get("activeSuspensions"),
-                                                squadre[club]["ora"])
+                                                squadre[c]["ora"])
                 if f < 1:
                     disp[slug] = [f, nota]
-        giornate.append({"data": d, "squadre": squadre, "disp": disp})
+        giornate.append({"data": d, "squadre": squadre, "disp": disp,
+                         "club": d in giorni_club, "scalata": d in giorni_scalata})
         log(f"  giornata {d}: {len(squadre) // 2} partite")
 
     out_g = {}
@@ -195,6 +235,9 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
                       "tappe": [{"livello": p["level"], "obiettivo": p["target"], "stato": p["state"]} for p in passi],
                       "attuale": attuale.get("level")},
         "regole": regole,
+        "scalata": {"obiettivo": tappa.get("target"), "tentativi": tappa.get("remainingLineupsCount"),
+                    "tentativiMax": tappa.get("maxLineupsCount")},
+        "club": squad and {"nome": squad["name"], "membri": squad["membersCount"], "tappa": squad["currentStepLevel"]},
         "formato": FORMATI[sport],
         "bonus": bonus,
         "giornate": giornate,

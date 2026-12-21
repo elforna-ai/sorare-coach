@@ -1,4 +1,5 @@
-// Sceglie la formazione Arcade che ha la probabilità più alta di superare l'obiettivo della tappa.
+// Sceglie la formazione Arcade che ha la probabilità più alta di superare l'obiettivo della tappa
+// (scalata) oppure, senza obiettivo, quella con più punti attesi (club).
 //
 // Ogni carta ha: p (probabilità che il giocatore giochi), mu e sd (punteggio se gioca) e un bonus
 // (edizione della carta; il capitano aggiunge il suo bonus). Il punteggio di una carta è
@@ -115,8 +116,9 @@ export function ottimizza(cands, formato, regole, obiettivo, forza = new Set()) 
   const vMax = pool ? pool.reduce((a, c) => Math.max(a, mom.get(c)[1]), 0) : 0;
   const sommaDopo = (j, k) => { let t = 0; for (let x = j + 1; x <= j + k && x < pool.length; x++) t += mom.get(pool[x])[0]; return t; };
   const potaVia = (j, k, media, varianza) => {
-    if (!pool || obiettivo == null || k === 0) return false;
+    if (!pool || k === 0) return false;
     const mu = media + sommaDopo(j, k);
+    if (obiettivo == null) return mu <= bestM; // senza obiettivo conta solo il massimo dei punti attesi
     // sotto l'obiettivo la probabilità cresce con la varianza (si prende la massima possibile),
     // sopra cala (si prende la minima, cioè quella attuale)
     const vv = mu < obiettivo ? varianza + k * vMax : varianza;

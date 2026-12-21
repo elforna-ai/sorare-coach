@@ -11,9 +11,9 @@ const ridotto = matchMedia("(prefers-reduced-motion: reduce)");
 let DATI = null;
 const stato = JSON.parse(localStorage.getItem("sc-stato") || "{}");
 stato.sport ||= "FOOTBALL";
-stato.tab ||= "form";
-stato.g ||= {};          // giornata scelta per sport
-stato.tappa ||= {};      // tappa scelta per sport (livello)
+if (!["club", "scalata", "info"].includes(stato.tab)) stato.tab = "club";
+stato.g ||= {};          // giorno scelto: { "SPORT|modo": "AAAA-MM-GG" }
+delete stato.tappa; delete stato.filtroCarte;
 stato.escludi ||= {};    // { sport: [slug giocatore] }
 stato.forza ||= {};
 delete stato.filtro;
@@ -71,27 +71,31 @@ async function carica(forzaRete = false) {
 }
 const sportCorrente = () => DATI?.sport?.[stato.sport];
 
-// calcolo della formazione, memorizzato: cambiare scheda non ricalcola
+// Giorni validi per ciascuna modalità. Club: la giornata in corso (o la prossima, se oggi le partite
+// sono tutte iniziate). Scalata: i giorni che Sorare accetta per la tappa in corso.
+const partiteDaGiocare = (g, adesso = Date.now()) => Object.values(g.squadre).filter(x => Date.parse(x.ora) > adesso).length / 2;
+function giorniModo(sp, modo) {
+  const conFlag = sp.giornate.some(g => "club" in g);
+  let gg = sp.giornate.filter(g => !conFlag || g[modo]);
+  gg = gg.filter(g => partiteDaGiocare(g) > 0);
+  return modo === "club" ? gg.slice(0, 1) : gg;
+}
+function obiettivoScalata(sp) {
+  return sp.scalata?.obiettivo ?? sp.tabellone.tappe.find(t => t.livello === sp.tabellone.attuale)?.obiettivo;
+}
+
+// calcolo di una formazione, memorizzato (cambiare sezione non ricalcola)
 const memo = new Map();
-function calcola(sp) {
-  const gi = Math.min(stato.g[stato.sport] ?? 0, sp.giornate.length - 1);
-  const giornata = sp.giornate[gi];
-  const tappe = sp.tabellone.tappe;
-  const livello = stato.tappa[stato.sport] ?? sp.tabellone.attuale;
-  const tappa = tappe.find(t => t.livello === livello) || tappe[0];
+function calcola(sp, giornata, obiettivo) {
   const minuto = Math.floor(Date.now() / 60000);
-  const chiave = [stato.sport, gi, tappa?.livello, (stato.escludi[stato.sport] || []).join(), (stato.forza[stato.sport] || []).join(), minuto].join("|");
+  const chiave = [stato.sport, giornata.data, obiettivo, (stato.escludi[stato.sport] || []).join(), (stato.forza[stato.sport] || []).join(), minuto].join("|");
   if (memo.has(chiave)) return memo.get(chiave);
-  let out;
-  if (!giornata) out = { gi, giornata, tappa, cands: [], ris: null, iniziate: 0 };
-  else {
-    const adesso = Date.now();
-    const cands = candidati(sp, giornata, setOf("escludi"), adesso);
-    const iniziate = Object.values(giornata.squadre).filter(x => Date.parse(x.ora) <= adesso).length / 2;
-    const ris = ottimizza(cands, sp.formato, sp.regole, tappa?.obiettivo, setOf("forza"));
-    out = { gi, giornata, tappa, cands, ris, iniziate };
-  }
-  if (memo.size > 40) memo.clear();
+  const adesso = Date.now();
+  const cands = candidati(sp, giornata, setOf("escludi"), adesso);
+  const iniziate = Object.values(giornata.squadre).filter(x => Date.parse(x.ora) <= adesso).length / 2;
+  const ris = ottimizza(cands, sp.formato, sp.regole, obiettivo, setOf("forza"));
+  const out = { giornata, cands, ris, iniziate };
+  if (memo.size > 60) memo.clear();
   memo.set(chiave, out);
   return out;
 }
@@ -108,32 +112,22 @@ function render() {
     view.innerHTML = `<div class="vuoto">${icona("star")}Nessun dato per questo sport.${DATI?.errori?.[stato.sport] ? "<br><small>" + esc(DATI.errori[stato.sport]) + "</small>" : ""}</div>`;
     return;
   }
-  // l'entrata animata solo quando cambia la scena (sport, scheda, giorno, tappa), non a ogni tocco
-  const scena = [stato.sport, stato.tab, stato.g[stato.sport] ?? 0, stato.tappa[stato.sport] ?? ""].join("|");
+  const scena = [stato.sport, stato.tab, stato.g[stato.sport + "|" + stato.tab] ?? ""].join("|");
   view.classList.toggle("entra", scena !== ultimaScena);
   ultimaScena = scena;
-  if (stato.tab === "form") renderFormazione(sp);
-  else if (stato.tab === "carte") renderCarte(sp);
+  if (stato.tab === "club") renderClub(sp);
+  else if (stato.tab === "scalata") renderScalata(sp);
   else renderInfo(sp);
 }
 
-function tabellone(sp, tappa) {
+function tabellone(sp) {
   const tappe = sp.tabellone.tappe;
   const att = tappe.findIndex(t => t.livello === sp.tabellone.attuale);
   const fatto = tappe.length > 1 ? Math.max(0, att) / (tappe.length - 1) * 100 : 0;
-  return `<div class="board" style="--fatto:${fatto}%" role="group" aria-label="Tappe del tabellone">${tappe.map(t => {
-    const fatta = t.stato === "CLAIMED";
-    const cls = [t.livello === tappa?.livello ? "sel" : "", fatta ? "fatta" : "", t.livello === sp.tabellone.attuale ? "att" : ""].join(" ");
-    const ic = fatta ? "check" : t.stato === "LOCKED" ? "lock" : "star";
-    return `<button class="step ${cls}" data-tappa="${t.livello}" aria-pressed="${t.livello === tappa?.livello}" aria-label="Tappa ${t.livello + 1}, obiettivo ${t.obiettivo}${fatta ? ", completata" : ""}">
-      <span class="nodo">${icona(ic)}</span><span class="obj">${t.obiettivo}</span><span class="liv">Tappa ${t.livello + 1}</span></button>`;
-  }).join("")}</div>`;
-}
-
-function giornate(sp, gi) {
-  return `<div class="chips" role="group" aria-label="Giornata">${sp.giornate.map((g, i) => {
-    const n = Object.keys(g.squadre).length / 2;
-    return `<button class="chip ${i === gi ? "on" : ""}" data-g="${i}" aria-pressed="${i === gi}">${etichettaGiornata(g.data, sp.set.oggi)}<small>${n} ${n === 1 ? "partita" : "partite"}</small></button>`;
+  return `<div class="board" style="--fatto:${fatto}%" role="img" aria-label="Tappa ${att + 1} di ${tappe.length}">${tappe.map(t => {
+    const fatta = t.stato === "CLAIMED", attuale = t.livello === sp.tabellone.attuale;
+    const ic = fatta ? "check" : attuale ? "star" : "lock";
+    return `<div class="step ${fatta ? "fatta" : ""} ${attuale ? "att sel" : ""}"><span class="nodo">${icona(ic)}</span><span class="obj">${t.obiettivo}</span><span class="liv">Tappa ${t.livello + 1}</span></div>`;
   }).join("")}</div>`;
 }
 
@@ -167,14 +161,13 @@ function animaLuna(verso) {
   };
   requestAnimationFrame(passo);
 }
-function verdetto(p, tappa) {
-  if (tappa?.stato === "CLAIMED") return "Tappa già completata";
+function verdetto(p) {
   if (p == null) return "";
   if (p >= 0.8) return "Le stelle sono con te";
   if (p >= 0.5) return "Buone probabilità";
   if (p >= 0.25) return "Serve una serata buona";
   if (p >= 0.05) return "Impresa difficile";
-  return "Fuori portata oggi";
+  return "Fuori portata in questo giorno";
 }
 
 function riga(sp, c, ris, slotNome, i) {
@@ -204,91 +197,124 @@ function assegnaSlot(sp, ris) {
     if (k >= 0) { const c = rest.splice(k, 1)[0]; out.push([c, nomi[i] || c.pos.map(sigla).join("/")]); }
   });
   rest.forEach(c => out.push([c, ""]));
-  // nell'NBA (posti tutti uguali) dal migliore al meno forte
   if (slot.every(s => s.includes("*"))) out.sort((a, b) => b[0].m - a[0].m);
   return out;
 }
 
-function renderFormazione(sp) {
-  const { gi, giornata, tappa, cands, ris, iniziate } = calcola(sp);
-  let html = tabellone(sp, tappa) + giornate(sp, gi);
-  if (iniziate) html += `<p class="nota">${icona("alert")}<span>${num(iniziate)} ${iniziate === 1 ? "partita è già iniziata" : "partite sono già iniziate"}: i loro giocatori non sono considerati.</span></p>`;
-  if (!giornata) {
-    html += `<div class="vuoto">${icona("star")}Nessuna giornata nei prossimi giorni.</div>`;
-  } else if (!ris) {
-    html += `<div class="vuoto">${icona("star")}Non ci sono abbastanza tuoi giocatori in campo in questa giornata (${cands.length} disponibili).</div>`;
-  } else {
-    const tetto = sp.regole.tettoStelle;
-    let budget = "";
-    if (tetto) {
-      const usate = Math.round(ris.stelle);
-      budget = `<div class="budget" role="img" aria-label="${usate} stelle su ${tetto}">${Array.from({ length: tetto }, (_, i) => icona("star", i < usate ? "on" : "")).join("")}<span><b class="num">${num(ris.stelle)}</b>/${tetto} stelle</span></div>`;
-    }
-    html += `<section class="oracolo" aria-label="Probabilità della formazione">
-      ${luna(ris.prob ?? 0)}
-      <div class="verdetto">
-        <span class="pct">${pct(ris.prob).replace("%", "<small>%</small>")}</span>
-        <div class="di">di superare <b>${tappa.obiettivo}</b> punti</div>
-        <div class="msg">${esc(verdetto(ris.prob, tappa))}</div>
-      </div>
-      <div class="riepilogo"><span><b>${num(ris.media)}</b> punti attesi ± ${num(ris.sd)}</span>
-        ${ris.capitano ? `<span>capitano <b>${esc(ris.capitano.nome.split(" ").pop())}</b> +${num(sp.regole.capitano * 100)}%</span>` : ""}
-        ${!tetto ? `<span><b>${num(ris.stelle)}</b> stelle, nessun tetto</span>` : ""}</div>
-      ${budget}
-    </section>
-    <ul class="lista">${assegnaSlot(sp, ris).map(([c, n], i) => riga(sp, c, ris, n, i)).join("")}</ul>`;
-    if (tetto && ris.stelle === tetto) html += `<p class="nota">${icona("alert")}<span>La formazione usa esattamente ${tetto} stelle: il blog di Sorare dice "16 o meno", la regola nell'API "sotto 16". Se Sorare la rifiuta, dimmelo.</span></p>`;
-    if (!sp.formato.verificato) html += `<p class="nota">${icona("alert")}<span>Formato (POR, DIF, CEN, ATT + extra) presunto: l'API di Sorare non lo indica per Arcade.</span></p>`;
-    const esc_ = setOf("escludi");
-    if (esc_.size) html += `<p class="nota"><span>Esclusi da te: ${[...esc_].map(gs => esc(sp.giocatori[gs]?.n || gs)).join(", ")} · <button class="link" data-azzera="escludi">rimetti tutti</button></span></p>`;
-    html += `<p class="nota"><span>Tocca un giocatore per escluderlo o tenerlo fisso.</span></p>`;
-  }
-  view.innerHTML = html;
-  if (ris) animaLuna(ris.prob ?? 0);
-}
-
-function renderCarte(sp) {
-  const { gi, cands, ris } = calcola(sp);
+// giocatori disponibili nelle partite considerate, in una lista che si apre
+function disponibili(sp, cands, ris) {
   const scelti = new Set((ris?.carte || []).map(c => c.gs));
-  const filtro = stato.filtroCarte?.[stato.sport] || "";
-  const posizioni = [...new Set(cands.flatMap(c => c.pos))];
-  let html = giornate(sp, gi);
-  html += `<div class="chips small" role="group" aria-label="Ruolo"><button class="chip ${!filtro ? "on" : ""}" data-filtro="">Tutti</button>${posizioni.map(p => `<button class="chip ${filtro === p ? "on" : ""}" data-filtro="${esc(p)}">${esc(sigla(p))}</button>`).join("")}</div>`;
-  const lista = cands.filter(c => !filtro || c.pos.includes(filtro)).slice(0, 80);
-  html += `<p class="nota"><span>${cands.length} tuoi giocatori in campo in questa giornata, per punti attesi (bonus carta compreso). Bordo viola = in formazione.</span></p>`;
-  html += `<ul class="lista compatta">${lista.map((c, i) => {
+  const righe = cands.slice(0, 60).map(c => {
     const ed = edizione(c.ed);
-    return `<li class="carta ${scelti.has(c.gs) ? "scelto" : ""}" data-gs="${esc(c.gs)}" style="--i:${Math.min(i, 10)}" tabindex="0" role="button" aria-label="${esc(c.nome)}: dettagli">
+    return `<li class="carta ${scelti.has(c.gs) ? "scelto" : ""}" data-gs="${esc(c.gs)}" tabindex="0" role="button" aria-label="${esc(c.nome)}: dettagli">
       <div class="slot">${esc(c.pos.map(sigla).join("/"))}</div>
       <div class="who"><div class="nome">${esc(c.nome)}</div>
         <div class="sub">${stelle(c.stelle)}${ed ? `<span class="ed ${ed.cls}">+${num(c.bonus * 100)}%</span>` : ""}<span>${esc(c.g.clubN || "")}</span>${c.nota ? `<span class="warn">${icona("alert")}${esc(c.nota)}</span>` : ""}</div></div>
       <div class="pts"><b>${num(c.m)}</b><small>gioca ${pct(c.p)}</small></div></li>`;
-  }).join("")}</ul>`;
+  }).join("");
   const esclusi = [...setOf("escludi")];
-  if (esclusi.length) html += `<p class="nota"><span>Esclusi: ${esclusi.map(gs => esc(sp.giocatori[gs]?.n || gs)).join(", ")} · <button class="link" data-azzera="escludi">rimetti tutti</button></span></p>`;
+  return `<details class="disp">
+    <summary><span>I tuoi giocatori in queste partite</span><b class="num">${cands.length}</b></summary>
+    <p class="nota"><span>${cands.length > 60 ? "I 60 migliori, o" : "O"}rdinati per punti attesi (bonus carta compreso). Bordo viola = in formazione. Tocca per escludere o tenere fisso.</span></p>
+    <ul class="lista compatta">${righe}</ul>
+  </details>
+  ${esclusi.length ? `<p class="nota"><span>Esclusi da te: ${esclusi.map(gs => esc(sp.giocatori[gs]?.n || gs)).join(", ")} · <button class="link" data-azzera="escludi">rimetti tutti</button></span></p>` : ""}`;
+}
+
+function lista(sp, ris) {
+  return `<ul class="lista">${assegnaSlot(sp, ris).map(([c, n], i) => riga(sp, c, ris, n, i)).join("")}</ul>`;
+}
+function budget(sp, ris) {
+  const tetto = sp.regole.tettoStelle;
+  if (!tetto) return "";
+  const usate = Math.round(ris.stelle);
+  return `<div class="budget" role="img" aria-label="${usate} stelle su ${tetto}">${Array.from({ length: tetto }, (_, i) => icona("star", i < usate ? "on" : "")).join("")}<span><b class="num">${num(ris.stelle)}</b>/${tetto} stelle</span></div>`;
+}
+function capitanoTxt(sp, ris) {
+  return ris.capitano ? `<span>capitano <b>${esc(ris.capitano.nome.split(" ").pop())}</b> +${num(sp.regole.capitano * 100)}%</span>` : "";
+}
+function partiteTxt(g, iniziate) {
+  const n = partiteDaGiocare(g);
+  return `${etichettaGiornata(g.data, sportCorrente().set.oggi)}: ${n} ${n === 1 ? "partita" : "partite"} da giocare${iniziate ? ` (${iniziate} già ${iniziate === 1 ? "iniziata" : "iniziate"}, esclusa)` : ""}`;
+}
+
+// ---------- CLUB: solo le partite del giorno, il massimo dei punti
+function renderClub(sp) {
+  const [g] = giorniModo(sp, "club");
+  let html = `<div class="intesta"><h2>Club${sp.club ? ` <span>${esc(sp.club.nome)}</span>` : ""}</h2>
+    <p>Formazione per la partita di oggi del club: conta solo il giorno, vince chi fa più punti.</p></div>`;
+  if (!g) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Nessuna partita da giocare oggi o domani.</div>`; return; }
+  const { cands, ris, iniziate } = calcola(sp, g, null);
+  html += `<p class="quando">${icona("star")}<span>${partiteTxt(g, iniziate)}</span></p>`;
+  if (!ris) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Non hai abbastanza giocatori in campo (${cands.length}).</div>` + disponibili(sp, cands, ris); return; }
+  html += `<section class="oracolo punti" aria-label="Punti attesi">
+      <div class="verdetto"><span class="pct">${num(ris.media)}</span><div class="di">punti attesi <b>± ${num(ris.sd)}</b></div></div>
+      <div class="riepilogo">${capitanoTxt(sp, ris)}${!sp.regole.tettoStelle ? `<span><b>${num(ris.stelle)}</b> stelle</span>` : ""}</div>
+      ${budget(sp, ris)}
+    </section>` + lista(sp, ris) + disponibili(sp, cands, ris);
   view.innerHTML = html;
+}
+
+// ---------- SCALATA: obiettivo della tappa, il giorno con la probabilità più alta
+function renderScalata(sp) {
+  const obiettivo = obiettivoScalata(sp);
+  const giorni = giorniModo(sp, "scalata");
+  const k = stato.sport + "|scalata";
+  const t = sp.scalata || {};
+  let html = `<div class="intesta"><h2>Scalata <span>obiettivo ${obiettivo ?? "–"}</span></h2>
+    <p>Formazione con la probabilità più alta di superare l'obiettivo della tappa${t.tentativi != null ? ` · <b>${t.tentativi}</b> ${t.tentativi === 1 ? "tentativo rimasto" : "tentativi rimasti"} su ${t.tentativiMax}` : ""}.</p></div>`;
+  html += tabellone(sp);
+  if (!giorni.length || obiettivo == null) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Nessun giorno disponibile per la scalata.</div>`; return; }
+  const ris = giorni.map(g => calcola(sp, g, obiettivo));
+  const migliore = ris.reduce((a, r) => (r.ris?.prob ?? -1) > (a.ris?.prob ?? -1) ? r : a, ris[0]);
+  const scelto = ris.find(r => r.giornata.data === stato.g[k]) || migliore;
+  html += `<div class="chips" role="group" aria-label="Giorno">${ris.map(r => {
+    const on = r === scelto, top = r === migliore && r.ris;
+    return `<button class="chip ${on ? "on" : ""}${top ? " top" : ""}" data-g="${r.giornata.data}" aria-pressed="${on}">${etichettaGiornata(r.giornata.data, sp.set.oggi)}<small>${r.ris ? pct(r.ris.prob) : "–"}${top ? " · migliore" : ""}</small></button>`;
+  }).join("")}</div>`;
+  const { giornata, cands, ris: r, iniziate } = scelto;
+  html += `<p class="quando">${icona("star")}<span>${partiteTxt(giornata, iniziate)}</span></p>`;
+  if (t.tentativi === 0) html += `<p class="nota">${icona("alert")}<span>Sorare indica 0 tentativi rimasti per questa tappa: aspetta l'esito delle formazioni già schierate.</span></p>`;
+  if (!r) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Non hai abbastanza giocatori in campo in questo giorno (${cands.length}).</div>` + disponibili(sp, cands, r); return; }
+  html += `<section class="oracolo" aria-label="Probabilità della formazione">
+      ${luna(r.prob ?? 0)}
+      <div class="verdetto">
+        <span class="pct">${pct(r.prob).replace("%", "<small>%</small>")}</span>
+        <div class="di">di superare <b>${obiettivo}</b> punti</div>
+        <div class="msg">${esc(verdetto(r.prob))}</div>
+      </div>
+      <div class="riepilogo"><span><b>${num(r.media)}</b> punti attesi ± ${num(r.sd)}</span>${capitanoTxt(sp, r)}</div>
+      ${budget(sp, r)}
+    </section>` + lista(sp, r);
+  if (sp.regole.tettoStelle && r.stelle === sp.regole.tettoStelle) html += `<p class="nota">${icona("alert")}<span>Usa esattamente ${sp.regole.tettoStelle} stelle: il blog di Sorare dice "16 o meno", l'API "sotto 16". Se Sorare la rifiuta, dimmelo.</span></p>`;
+  html += disponibili(sp, cands, r);
+  view.innerHTML = html;
+  // il giorno scelto (di solito il migliore) sempre visibile nella fila dei giorni
+  const on = view.querySelector(".chips .chip.on"), fila = on?.parentElement;
+  if (on) fila.scrollLeft = on.offsetLeft - (fila.clientWidth - on.offsetWidth) / 2;
+  animaLuna(r.prob ?? 0);
 }
 
 function renderInfo(sp) {
   const fine = new Date(sp.set.fine);
   const giorni = Math.ceil((fine - Date.now()) / 864e5);
-  let html = `<section class="box"><h2>Set ${esc(sp.set.nome)}</h2>
-    <p>Finisce il ${fine.toLocaleDateString("it-IT", fusoRoma)} (${giorni > 0 ? "tra " + giorni + " giorni" : "terminato"}).</p>
-    <p>Tue carte del set: <b class="num">${sp.carte.length}</b> · giocatori: <b class="num">${Object.keys(sp.giocatori).length}</b></p></section>`;
-  html += `<section class="box"><h2>Regole della tappa ${sp.tabellone.attuale + 1}</h2><p class="nota"><span>Lette dall'API di Sorare.</span></p>
+  let html = `<section class="box"><h2>Le due formazioni</h2>
+    <p><b>Club</b>: la partita giornaliera con il tuo club${sp.club ? ` (${esc(sp.club.nome)}, ${sp.club.membri} membri)` : ""}. Contano solo le partite del giorno e i punti di tutti si sommano: l'app sceglie la formazione con più punti attesi.</p>
+    <p><b>Scalata</b>: il tuo percorso personale a tappe. Sorare permette di giocarla in più giorni: l'app calcola ogni giorno valido e ti consiglia quello con la probabilità più alta di superare l'obiettivo.</p>
+    <p>Le regole della formazione (ruoli, stelle, capitano, bonus) sono le stesse.</p></section>`;
+  html += `<section class="box"><h2>Regole lette da Sorare</h2>
     ${sp.regole.testi.map(t => `<h3>${esc(t.titolo)}</h3><ul>${t.voci.map(v => `<li>${esc(v)}</li>`).join("")}</ul>`).join("")}
+    <h3>Formazione</h3><p>${sp.formato.nomi.some(Boolean) ? "Portiere, difensore, centrocampista, attaccante + un extra di movimento" : sp.formato.nomi.length + " giocatori di qualsiasi ruolo"}${sp.regole.tettoStelle ? `, al massimo ${sp.regole.tettoStelle} stelle in tutto` : ""}.</p>
     <h3>Bonus delle edizioni</h3><ul>${Object.entries(sp.bonus).filter(([k]) => k.startsWith(sp.set.nome.toLowerCase())).sort((a, b) => a[1] - b[1])
       .map(([k, v]) => { const e = edizione(k); return e ? `<li><span class="ed ${e.cls}">${esc(e.nome)}</span> +${num(v * 100)}%</li>` : ""; }).join("")}</ul>
-    <h3>Formazione</h3><p>${sp.formato.nomi.length} carte${sp.formato.verificato ? "" : " (POR, DIF, CEN, ATT + extra: formato presunto, non indicato dall'API)"}${sp.regole.tettoStelle ? `, al massimo ${sp.regole.tettoStelle} stelle in tutto` : ""}.</p></section>`;
+    <p>Set ${esc(sp.set.nome)}: finisce il ${fine.toLocaleDateString("it-IT", fusoRoma)} (${giorni > 0 ? "tra " + giorni + " giorni" : "terminato"}).</p></section>`;
   html += `<section class="box"><h2>Come sceglie</h2>
-    <p>Per ogni tuo giocatore in campo nella giornata stima la probabilità che giochi (partite recenti, infortuni, squalifiche) e i punti che fa se gioca (media delle ultime partite, le più recenti contano di più). Moltiplica per il bonus della carta e, nel calcio, aggiunge il bonus capitano alla carta migliore.</p>
-    <p>Tra tutte le formazioni valide sceglie quella con la probabilità più alta di superare l'obiettivo della tappa; a parità, quella con più punti attesi. La luna mostra quella probabilità: piena vuol dire quasi certo.</p>
-    <p class="nota"><span>Limiti: non conosce le formazioni ufficiali del giorno né l'avversario; un titolare dato in panchina va escluso a mano.</span></p></section>`;
+    <p>Per ogni tuo giocatore stima la probabilità che giochi (partite recenti, infortuni, squalifiche) e i punti che fa se gioca (media delle ultime partite, le più recenti contano di più), poi moltiplica per il bonus della carta.</p>
+    <p class="nota"><span>Non conosce le formazioni ufficiali del giorno: un titolare dato in panchina va escluso a mano.</span></p></section>`;
   const agg = new Date(DATI.aggiornato);
   const compl = DATI.completo ? new Date(DATI.completo).toLocaleString("it-IT", fusoRoma) : "–";
-  html += `<section class="box"><h2>Dati</h2><p>Utente Sorare: <b>${esc(DATI.utente)}</b></p>
-    <p>Carte aggiornate: ${agg.toLocaleString("it-IT", fusoRoma)}</p>
-    <p>Forma e infortuni aggiornati: ${compl}</p>
+  html += `<section class="box"><h2>Dati</h2><p>Utente Sorare: <b>${esc(DATI.utente)}</b> · carte del set: <b class="num">${sp.carte.length}</b></p>
+    <p>Carte aggiornate: ${agg.toLocaleString("it-IT", fusoRoma)}<br>Forma e infortuni: ${compl}</p>
     <p class="nota"><span>Si aggiorna da solo 8 volte al giorno: le carte nuove dei pacchetti compaiono entro 2–3 ore.</span></p>
     ${Object.entries(DATI.errori || {}).map(([k, v]) => `<p class="warn">${icona("alert")}Ultimo aggiornamento ${esc(k)} non riuscito: ${esc(v)}</p>`).join("")}
     <button class="btn" id="ricarica">Ricarica dati</button></section>`;
@@ -342,9 +368,7 @@ document.addEventListener("click", e => {
   if (b.closest(".sheet-body")) return;
   if (b.dataset.sport) { if (stato.sport !== b.dataset.sport) { stato.sport = b.dataset.sport; salva(); render(); } }
   else if (b.dataset.tab) { stato.tab = b.dataset.tab; salva(); render(); window.scrollTo(0, 0); }
-  else if (b.dataset.g != null) { stato.g[stato.sport] = +b.dataset.g; salva(); render(); }
-  else if (b.dataset.tappa != null) { stato.tappa[stato.sport] = +b.dataset.tappa; salva(); render(); }
-  else if (b.dataset.filtro != null) { (stato.filtroCarte ||= {})[stato.sport] = b.dataset.filtro; salva(); render(); }
+  else if (b.dataset.g != null) { stato.g[stato.sport + "|" + stato.tab] = b.dataset.g; salva(); render(); }
   else if (b.dataset.azzera) { stato[b.dataset.azzera][stato.sport] = []; salva(); render(); }
   else if (b.id === "ricarica") carica(true);
   else if (b.matches("li.carta")) apriScheda(b.dataset.gs);
