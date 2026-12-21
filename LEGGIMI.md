@@ -38,8 +38,9 @@ Due formazioni per sport:
 - **Club** (squad): solo le partite della giornata in corso; i punti dei membri si sommano (blog Sorare NBA "Divination"),
   quindi l'app massimizza i punti attesi. L'obiettivo della tappa del club non è leggibile senza login.
 - **Scalata** (tabellone "Hot Streaks"): i giorni ammessi e i tentativi rimasti vengono da
-  `setLiveTasksTrackStep { pickableDays remainingLineupsCount maxLineupsCount }`; l'app calcola ogni giorno ammesso
-  e consiglia quello con la probabilità più alta di superare l'obiettivo.
+  `setLiveTasksTrackStep { pickableDays remainingLineupsCount maxLineupsCount }`. Nella scalata si possono mescolare
+  giocatori di partite di giorni diversi (detto dall'utente): l'app usa i primi 7 giorni ammessi e, per ogni giocatore,
+  la sua partita con più punti attesi.
 - **Player Pick**: non ancora presente; le sue regole (`DecisivePlayerPickerTask`) si leggono solo da utente collegato.
 Il bonus capitano si somma al bonus della carta (non verificato).
 

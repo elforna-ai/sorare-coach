@@ -84,17 +84,23 @@ function obiettivoScalata(sp) {
   return sp.scalata?.obiettivo ?? sp.tabellone.tappe.find(t => t.livello === sp.tabellone.attuale)?.obiettivo;
 }
 
-// calcolo di una formazione, memorizzato (cambiare sezione non ricalcola)
+// calcolo di una formazione, memorizzato (cambiare sezione non ricalcola).
+// giornate: una (club) o più (scalata: si possono mescolare partite di giorni diversi;
+// per ogni giocatore si tiene la sua partita con più punti attesi).
 const memo = new Map();
-function calcola(sp, giornata, obiettivo) {
+function calcola(sp, giornate, obiettivo) {
   const minuto = Math.floor(Date.now() / 60000);
-  const chiave = [stato.sport, giornata.data, obiettivo, (stato.escludi[stato.sport] || []).join(), (stato.forza[stato.sport] || []).join(), minuto].join("|");
+  const chiave = [stato.sport, giornate.map(g => g.data).join(), obiettivo, (stato.escludi[stato.sport] || []).join(), (stato.forza[stato.sport] || []).join(), minuto].join("|");
   if (memo.has(chiave)) return memo.get(chiave);
   const adesso = Date.now();
-  const cands = candidati(sp, giornata, setOf("escludi"), adesso);
-  const iniziate = Object.values(giornata.squadre).filter(x => Date.parse(x.ora) <= adesso).length / 2;
+  const migliori = new Map();
+  for (const g of giornate)
+    for (const c of candidati(sp, g, setOf("escludi"), adesso))
+      if (!migliori.has(c.gs) || c.m > migliori.get(c.gs).m) migliori.set(c.gs, c);
+  const cands = [...migliori.values()].sort((a, b) => b.m - a.m);
+  const iniziate = giornate.length === 1 ? Object.values(giornate[0].squadre).filter(x => Date.parse(x.ora) <= adesso).length / 2 : 0;
   const ris = ottimizza(cands, sp.formato, sp.regole, obiettivo, setOf("forza"));
-  const out = { giornata, cands, ris, iniziate };
+  const out = { giornate, cands, ris, iniziate };
   if (memo.size > 60) memo.clear();
   memo.set(chiave, out);
   return out;
@@ -167,7 +173,7 @@ function verdetto(p) {
   if (p >= 0.5) return "Buone probabilità";
   if (p >= 0.25) return "Serve una serata buona";
   if (p >= 0.05) return "Impresa difficile";
-  return "Fuori portata in questo giorno";
+  return "Per ora fuori portata";
 }
 
 function riga(sp, c, ris, slotNome, i) {
@@ -244,7 +250,7 @@ function renderClub(sp) {
   let html = `<div class="intesta"><h2>Club${sp.club ? ` <span>${esc(sp.club.nome)}</span>` : ""}</h2>
     <p>Formazione per la partita di oggi del club: conta solo il giorno, vince chi fa più punti.</p></div>`;
   if (!g) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Nessuna partita da giocare oggi o domani.</div>`; return; }
-  const { cands, ris, iniziate } = calcola(sp, g, null);
+  const { cands, ris, iniziate } = calcola(sp, [g], null);
   html += `<p class="quando">${icona("star")}<span>${partiteTxt(g, iniziate)}</span></p>`;
   if (!ris) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Non hai abbastanza giocatori in campo (${cands.length}).</div>` + disponibili(sp, cands, ris); return; }
   html += `<section class="oracolo punti" aria-label="Punti attesi">
@@ -255,27 +261,21 @@ function renderClub(sp) {
   view.innerHTML = html;
 }
 
-// ---------- SCALATA: obiettivo della tappa, il giorno con la probabilità più alta
+// ---------- SCALATA: obiettivo della tappa, partite di tutti i giorni ammessi mescolate
 function renderScalata(sp) {
   const obiettivo = obiettivoScalata(sp);
   const giorni = giorniModo(sp, "scalata");
-  const k = stato.sport + "|scalata";
   const t = sp.scalata || {};
   let html = `<div class="intesta"><h2>Scalata <span>obiettivo ${obiettivo ?? "–"}</span></h2>
-    <p>Formazione con la probabilità più alta di superare l'obiettivo della tappa${t.tentativi != null ? ` · <b>${t.tentativi}</b> ${t.tentativi === 1 ? "tentativo rimasto" : "tentativi rimasti"} su ${t.tentativiMax}` : ""}.</p></div>`;
+    <p>Formazione con la probabilità più alta di superare l'obiettivo, mescolando partite di giorni diversi${t.tentativi != null ? ` · <b>${t.tentativi}</b> ${t.tentativi === 1 ? "tentativo rimasto" : "tentativi rimasti"} su ${t.tentativiMax}` : ""}.</p></div>`;
   html += tabellone(sp);
   if (!giorni.length || obiettivo == null) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Nessun giorno disponibile per la scalata.</div>`; return; }
-  const ris = giorni.map(g => calcola(sp, g, obiettivo));
-  const migliore = ris.reduce((a, r) => (r.ris?.prob ?? -1) > (a.ris?.prob ?? -1) ? r : a, ris[0]);
-  const scelto = ris.find(r => r.giornata.data === stato.g[k]) || migliore;
-  html += `<div class="chips" role="group" aria-label="Giorno">${ris.map(r => {
-    const on = r === scelto, top = r === migliore && r.ris;
-    return `<button class="chip ${on ? "on" : ""}${top ? " top" : ""}" data-g="${r.giornata.data}" aria-pressed="${on}">${etichettaGiornata(r.giornata.data, sp.set.oggi)}<small>${r.ris ? pct(r.ris.prob) : "–"}${top ? " · migliore" : ""}</small></button>`;
-  }).join("")}</div>`;
-  const { giornata, cands, ris: r, iniziate } = scelto;
-  html += `<p class="quando">${icona("star")}<span>${partiteTxt(giornata, iniziate)}</span></p>`;
-  if (t.tentativi === 0) html += `<p class="nota">${icona("alert")}<span>Sorare indica 0 tentativi rimasti per questa tappa: aspetta l'esito delle formazioni già schierate.</span></p>`;
-  if (!r) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Non hai abbastanza giocatori in campo in questo giorno (${cands.length}).</div>` + disponibili(sp, cands, r); return; }
+  const { cands, ris: r } = calcola(sp, giorni, obiettivo);
+  const nPartite = giorni.reduce((n, g) => n + partiteDaGiocare(g), 0);
+  const dal = etichettaGiornata(giorni[0].data, sp.set.oggi), al = etichettaGiornata(giorni.at(-1).data, sp.set.oggi);
+  html += `<p class="quando">${icona("star")}<span>Partite da ${dal.toLowerCase()} a ${al.toLowerCase()}: ${nPartite} da giocare</span></p>`;
+  html += `<p class="nota"><span>Se hai già una formazione in gara non serve cambiarla: questa è per il prossimo tentativo.</span></p>`;
+  if (!r) { view.innerHTML = html + `<div class="vuoto">${icona("star")}Non hai abbastanza giocatori in campo (${cands.length}).</div>` + disponibili(sp, cands, r); return; }
   html += `<section class="oracolo" aria-label="Probabilità della formazione">
       ${luna(r.prob ?? 0)}
       <div class="verdetto">
@@ -289,9 +289,6 @@ function renderScalata(sp) {
   if (sp.regole.tettoStelle && r.stelle === sp.regole.tettoStelle) html += `<p class="nota">${icona("alert")}<span>Usa esattamente ${sp.regole.tettoStelle} stelle: il blog di Sorare dice "16 o meno", l'API "sotto 16". Se Sorare la rifiuta, dimmelo.</span></p>`;
   html += disponibili(sp, cands, r);
   view.innerHTML = html;
-  // il giorno scelto (di solito il migliore) sempre visibile nella fila dei giorni
-  const on = view.querySelector(".chips .chip.on"), fila = on?.parentElement;
-  if (on) fila.scrollLeft = on.offsetLeft - (fila.clientWidth - on.offsetWidth) / 2;
   animaLuna(r.prob ?? 0);
 }
 
@@ -300,7 +297,7 @@ function renderInfo(sp) {
   const giorni = Math.ceil((fine - Date.now()) / 864e5);
   let html = `<section class="box"><h2>Le due formazioni</h2>
     <p><b>Club</b>: la partita giornaliera con il tuo club${sp.club ? ` (${esc(sp.club.nome)}, ${sp.club.membri} membri)` : ""}. Contano solo le partite del giorno e i punti di tutti si sommano: l'app sceglie la formazione con più punti attesi.</p>
-    <p><b>Scalata</b>: il tuo percorso personale a tappe. Sorare permette di giocarla in più giorni: l'app calcola ogni giorno valido e ti consiglia quello con la probabilità più alta di superare l'obiettivo.</p>
+    <p><b>Scalata</b>: il tuo percorso personale a tappe. Puoi mescolare giocatori di partite di giorni diversi: l'app considera le partite dei prossimi 7 giorni ammessi da Sorare e, per ogni giocatore, la sua partita migliore.</p>
     <p>Le regole della formazione (ruoli, stelle, capitano, bonus) sono le stesse.</p></section>`;
   html += `<section class="box"><h2>Regole lette da Sorare</h2>
     ${sp.regole.testi.map(t => `<h3>${esc(t.titolo)}</h3><ul>${t.voci.map(v => `<li>${esc(v)}</li>`).join("")}</ul>`).join("")}
