@@ -8,6 +8,7 @@ on:
     - cron: "17 16 * * *"  # ~17:15: infortuni del giorno
     - cron: "17 21 * * *"  # ~22:15: prima delle partite NBA
     # rapidi (solo carte nuove dai pacchetti e giocatori nuovi, ~3 minuti)
+    - cron: "47 5 * * *"   # ~6:45: stelle NBA dopo le partite della notte
     - cron: "47 9 * * *"   # ~10:45
     - cron: "47 13 * * *"  # ~14:45
     - cron: "47 18 * * *"  # ~19:45

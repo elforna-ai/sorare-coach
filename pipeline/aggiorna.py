@@ -52,6 +52,8 @@ Q_GIOC = """query($s: [String!]!){ players(slugs: $s){ slug displayName anyPosit
   l15: averageScore(type: LAST_FIFTEEN_SO5_AVERAGE_SCORE) s: rawPlayerGameScores(last: 15)
   activeInjuries { kind status expectedEndDate } activeSuspensions { id } } }"""
 
+Q_STELLE = """query($s: [String!]!){ players(slugs: $s){ slug stars: gameplayTierStars(gameMode: SET) } }"""
+
 Q_CASA = """query($sp: Sport!, $d: ISO8601Date!){ cardSet { currentSet(sport: $sp) {
   competitionGames(matchday: $d) { games { id date homeTeam { slug } } } } } }"""
 Q_FUORI = """query($sp: Sport!, $d: ISO8601Date!){ cardSet { currentSet(sport: $sp) {
@@ -131,6 +133,17 @@ def scarica_giocatori(slug_giocatori, sport, rapido=False):
         for gruppo in sorare.a_gruppi(da_scaricare, 28):
             for g in sorare.query(Q_GIOC, {"s": gruppo})["players"]:
                 cache[g["slug"]] = {"d": g, "t": adesso}
+        # Le stelle cambiano dopo ogni partita (dipendono dall'L10): nell'aggiornamento rapido si
+        # riscaricano comunque per tutti i giocatori, 100 per richiesta (query leggera).
+        if rapido:
+            vecchi = sorted(s for s in slug_giocatori if s in cache and s not in da_scaricare)
+            cambiate = 0
+            for gruppo in sorare.a_gruppi(vecchi, 100):
+                for g in sorare.query(Q_STELLE, {"s": gruppo})["players"]:
+                    if g["slug"] in cache and cache[g["slug"]]["d"].get("stars") != g["stars"]:
+                        cache[g["slug"]]["d"]["stars"] = g["stars"]
+                        cambiate += 1
+            log(f"  stelle aggiornate: {len(vecchi)} giocatori, {cambiate} cambiate")
     finally:
         scrivi_json(percorso, cache)  # anche se si interrompe, i giocatori già scaricati restano
     return {s: cache[s]["d"] for s in slug_giocatori if s in cache}

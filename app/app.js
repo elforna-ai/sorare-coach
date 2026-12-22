@@ -40,10 +40,13 @@ function etichettaGiornata(d, oggi) {
   return new Date(d + "T12:00:00Z").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", timeZone: "UTC" });
 }
 function stelle(n, max = 5) {
-  const k = Math.round(n || 0);
+  // mezze stelle comprese (es. 3,5): piene, poi una mezza, poi vuote fino a 5
+  const v = Math.round((n || 0) * 2) / 2, piene = Math.floor(v), mezza = v % 1 !== 0;
   let h = "";
-  for (let i = 0; i < Math.max(k, Math.min(max, 5)); i++) h += icona("star", i < k ? "" : "vuota");
-  return `<span class="stelle" role="img" aria-label="${k} stelle">${h}</span>`;
+  for (let i = 0; i < Math.max(Math.ceil(v), max); i++)
+    h += i < piene ? icona("star") : i === piene && mezza ? `<span class="mezza">${icona("star", "vuota")}${icona("star")}</span>` : icona("star", "vuota");
+  const testo = num(v, mezza ? 1 : 0);
+  return `<span class="stelle" role="img" aria-label="${testo} stelle">${h}<small>${testo}</small></span>`;
 }
 
 // nomi dei club per slug (costruiti una volta per sport)
@@ -235,7 +238,9 @@ function budget(sp, ris) {
   const tetto = sp.regole.tettoStelle;
   if (!tetto) return "";
   const usate = Math.round(ris.stelle);
-  return `<div class="budget" role="img" aria-label="${usate} stelle su ${tetto}">${Array.from({ length: tetto }, (_, i) => icona("star", i < usate ? "on" : "")).join("")}<span><b class="num">${num(ris.stelle)}</b>/${tetto} stelle</span></div>`;
+  const agg = new Date(DATI.aggiornato).toLocaleString("it-IT", { ...fusoRoma, weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return `<div class="budget" role="img" aria-label="${num(ris.stelle, 1)} stelle su ${tetto}">${Array.from({ length: tetto }, (_, i) => icona("star", i < usate ? "on" : "")).join("")}<span><b class="num">${num(ris.stelle, ris.stelle % 1 ? 1 : 0)}</b>/${tetto} stelle</span></div>
+    <p class="stelle-agg">Stelle lette da Sorare ${agg}: cambiano dopo ogni partita, controlla il totale in Sorare prima di confermare.</p>`;
 }
 function capitanoTxt(sp, ris) {
   return ris.capitano ? `<span>capitano <b>${esc(ris.capitano.nome.split(" ").pop())}</b> +${num(sp.regole.capitano * 100)}%</span>` : "";
@@ -287,7 +292,6 @@ function renderScalata(sp) {
       <div class="riepilogo"><span><b>${num(r.media)}</b> punti attesi ± ${num(r.sd)}</span>${capitanoTxt(sp, r)}</div>
       ${budget(sp, r)}
     </section>` + lista(sp, r);
-  if (sp.regole.tettoStelle && r.stelle === sp.regole.tettoStelle) html += `<p class="nota">${icona("alert")}<span>Usa esattamente ${sp.regole.tettoStelle} stelle: il blog di Sorare dice "16 o meno", l'API "sotto 16". Se Sorare la rifiuta, dimmelo.</span></p>`;
   html += disponibili(sp, cands, r);
   view.innerHTML = html;
   animaLuna(r.prob ?? 0);
