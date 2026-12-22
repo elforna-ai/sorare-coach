@@ -180,6 +180,38 @@ function verdetto(p) {
   return "Per ora fuori portata";
 }
 
+// Info: i fattori della partita e la prova fatta sulle partite passate
+function infoFattori(sp) {
+  const f = sp.fattori;
+  const voci = {
+    avv: "<b>Avversario</b>: quanti punti concede la squadra avversaria ai giocatori del suo ruolo",
+    casa: "<b>Casa o trasferta</b>: in generale e per il singolo giocatore",
+    h2h: "<b>Precedenti</b>: come è andato il giocatore contro quella squadra",
+    riposo: sp === DATI.sport.NBA ? "<b>Riposo</b>: partite il giorno dopo un'altra (back-to-back), sui punti e sul rischio che i più forti stiano fuori" : "<b>Riposo</b>: turni ravvicinati, sui punti e sul rischio di turnover dei più forti",
+    compagni: "<b>Compagni assenti</b>: se mancano titolari, chi gioca prende più spazio",
+  };
+  if (!f || !f.partite) return `<p>Fattori della partita (avversario, casa/trasferta, precedenti, riposo, compagni assenti): archivio delle partite in preparazione.</p>`;
+  const dal = f.dal ? new Date(f.dal).toLocaleDateString("it-IT", { month: "long", year: "numeric" }) : "";
+  const attivi = new Set(f.attivi || []);
+  if (f.p_riposo && Object.values(f.p_riposo).some(v => v)) attivi.add("riposo"); // almeno sul rischio di stare fuori
+  const comp = f.compagni || {};
+  if (comp["1"] != null) voci.compagni += ` (misurato: +${comp["1"]}% se manca poco, +${comp["2"] ?? "?"}% se manca un titolare importante, +${comp["3"] ?? "?"}% se ne mancano tanti)`;
+  const pr = f.p_riposo && Object.entries(f.p_riposo).find(([, v]) => v < 0);
+  if (pr) voci.riposo += ` (misurato: ${pr[1]}% di probabilità di giocare)`;
+  const lista = Object.entries(voci).map(([k, t]) => `<li>${t}${attivi.has(k) ? "" : f.singoli_pct ? ` <span class="spento">(spento: nella prova non migliorava)</span>` : ""}</li>`).join("");
+  const prova = f.errore_senza ? `<p class="nota"><span>Prova onesta: fattori calcolati sulle partite fino al ${new Date(f.dal_prova || f.dal).toLocaleDateString("it-IT")} e usati per prevedere le ${num(f.prestazioni_prova)} prestazioni successive. Errore medio da <b class="num">${num(f.errore_senza, 1)}</b> a <b class="num">${num(f.errore_con, 1)}</b> punti (${f.miglioramento_pct >= 0 ? "−" : "+"}${num(Math.abs(f.miglioramento_pct), 1)}%). Restano accesi solo i fattori che migliorano la previsione.</span></p>`
+    : `<p class="nota"><span>${esc(f.nota || "")}: i fattori si accendono quando l'archivio basta per provarli.</span></p>`;
+  return `<p>I punti attesi mescolano la forma recente (30%) con la media delle ultime 40 partite (70%): nella prova sulle partite passate sbaglia meno della sola forma.</p>
+    <p>Poi li corregge per la partita, con l'archivio di <b class="num">${num(f.partite)}</b> partite da ${esc(dal)} (le più vecchie contano meno):</p><ul>${lista}</ul>${prova}`;
+}
+
+// fattori della partita in breve: "avversario +8% · riposo −4%"
+const NOMI_FX = { avv: "avversario", casa: "in casa", trasf: "in trasferta", h2h: "precedenti", riposo: "riposo", compagni: "compagni assenti", gioca: "rischio riposo" };
+function fattoriTesto(c) {
+  if (!c.fx || !c.fx.length) return "";
+  return `<div class="sub fx">${c.fx.slice(0, 3).map(([k, v]) => `<span class="${v > 0 ? "su" : "giu"}">${NOMI_FX[k] || k} ${v > 0 ? "+" : "−"}${Math.abs(v)}%</span>`).join("")}</div>`;
+}
+
 function riga(sp, c, ris, slotNome, i) {
   const cap = ris.capitano === c;
   const [m] = momenti(c, cap ? sp.regole.capitano : 0);
@@ -193,6 +225,7 @@ function riga(sp, c, ris, slotNome, i) {
       <div class="nome">${esc(c.nome)}${cap ? '<span class="cap-badge" title="Capitano">C</span>' : ""}${forzato ? `<span class="tag">${icona("pin")}fisso</span>` : ""}</div>
       <div class="sub">${pt.casa ? "vs" : "@"} ${esc(nomeClub(sp, pt.avv))} · ${giorno(pt.ora)} ${ora(pt.ora)}</div>
       <div class="sub">${stelle(c.stelle)}${ed ? `<span class="ed ${ed.cls}">${esc(ed.nome)} +${num(c.bonus * 100)}%</span>` : ""}${avviso ? `<span class="warn">${icona("alert")}${esc(avviso)}</span>` : ""}</div>
+      ${fattoriTesto(c)}
     </div>
     <div class="pts"><b>${num(m)}</b><small>gioca ${pct(c.p)}</small></div>
   </li>`;
@@ -366,6 +399,7 @@ function renderInfo(sp) {
     <p>Set ${esc(sp.set.nome)}: finisce il ${fine.toLocaleDateString("it-IT", fusoRoma)} (${giorni > 0 ? "tra " + giorni + " giorni" : "terminato"}).</p></section>`;
   html += `<section class="box"><h2>Come sceglie</h2>
     <p>Per ogni tuo giocatore stima la probabilità che giochi (partite recenti, infortuni, squalifiche) e i punti che fa se gioca (media delle ultime partite, le più recenti contano di più), poi moltiplica per il bonus della carta.</p>
+    ${infoFattori(sp)}
     <p class="nota"><span>Non conosce le formazioni ufficiali del giorno: un titolare dato in panchina va escluso a mano.</span></p></section>`;
   const agg = new Date(DATI.aggiornato);
   const compl = DATI.completo ? new Date(DATI.completo).toLocaleString("it-IT", fusoRoma) : "–";

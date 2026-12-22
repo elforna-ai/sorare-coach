@@ -10,11 +10,14 @@ import os
 import re
 import sys
 import time
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fattori  # noqa: E402
 import modello  # noqa: E402
 import sorare  # noqa: E402
+import storico  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, "cache")
@@ -228,6 +231,79 @@ def partite_giorni(sport, date):
     return out
 
 
+NOMI_FATTORI = {"avv": "avversario", "casa": "casa", "trasf": "trasferta", "h2h": "precedenti",
+                "riposo": "riposo", "compagni": "compagni assenti"}
+
+
+def fattori_partita(sport, cs, giornate, partite, giocatori, out_g):
+    """Aggiunge a ogni giornata i fattori della partita per ogni giocatore (pipeline/fattori.py):
+    giornata["fx"][giocatore] = [moltiplicatore punti, moltiplicatore prob. di giocare, [[motivo, %], ...]].
+    Restituisce il resoconto della prova sulle partite passate (per la schermata Info)."""
+    comp = set(cs["competizioni"]) if sport == "FOOTBALL" else None
+    arch = storico.aggiorna(sport, CACHE, leggi_json, scrivi_json, log, budget=60, competizioni=comp)
+    st = fattori.Storico(sport, arch["partite"])
+    attivi, rapporto = fattori.prova(st)
+    oggi = datetime.now(timezone.utc).date()
+    T = fattori.stima(st.prest, oggi, st.gioca)
+    rapporto.update({"attivi": sorted(attivi), "partite": len(arch["partite"]),
+                     "dal": min((p[0] for p in arch["partite"].values()), default=None)})
+    log(f"  fattori partita: {rapporto}")
+    # punti attesi: un po' di forma recente e molto della media lunga (dall'archivio), che nella prova
+    # sulle partite passate sbaglia meno della sola forma recente
+    for slug, g in out_g.items():
+        lunghe = st.storia.get(slug, [])[-fattori.LUNGO:]
+        if len(lunghe) >= 10 and g["mu"]:
+            g["forma"] = g["mu"]
+            g["mu"] = round(fattori.PESO_FORMA * g["mu"] + (1 - fattori.PESO_FORMA) * sum(lunghe) / len(lunghe), 1)
+    titolari = st.titolari()
+    date_future = defaultdict(list)
+    for d, squadre in partite.items():
+        for sq in squadre:
+            date_future[sq].append(d)
+    for gd in giornate:
+        fx = {}
+        squadre = gd["squadre"]
+        # compagni titolari (dall'archivio: giocano spesso) che oggi sono fuori per infortunio o squalifica,
+        # tra i giocatori di cui conosciamo lo stato (quelli delle tue carte); peso = loro quota di punti
+        fuori = defaultdict(float)
+        for slug, (f, _) in gd["disp"].items():
+            g = out_g.get(slug)
+            if g and f == 0 and slug in titolari.get(g["club"], {}):
+                fuori[g["club"]] += titolari[g["club"]][slug]
+        for slug, g in out_g.items():
+            part = squadre.get(g["club"])
+            if not part:
+                continue
+            pos = (giocatori[slug].get("anyPositions") or [None])[0]
+            if sport == "NBA":
+                pos = {"PG": "basketball_guard", "SG": "basketball_guard", "G": "basketball_guard",
+                       "SF": "basketball_forward", "PF": "basketball_forward", "F": "basketball_forward",
+                       "C": "basketball_center"}.get(pos, pos)
+            giorni = st.giorni_riposo(g["club"], gd["data"], date_future[g["club"]])
+            riposo = fattori.classe_riposo(sport, giorni)
+            manca = 0.0
+            if g["club"] in fuori and slug not in gd["disp"]:
+                manca = fuori[g["club"]] / sum(titolari[g["club"]].values())
+            f = fattori.fattori(T, attivi, slug, part["avv"], fattori.gruppo(sport, pos), part["casa"], riposo, manca)
+            m = 1.0
+            for v in f.values():
+                m *= v
+            pm = 1.0
+            if (g["mu"] or 0) >= fattori.STELLA[sport]:
+                pm = T["p_riposo"].get(riposo, 1.0)
+            motivi = []
+            for k, v in sorted(f.items(), key=lambda kv: -abs(kv[1] - 1)):
+                if abs(v - 1) >= 0.01:
+                    nome = ("casa" if part["casa"] else "trasf") if k == "casa" else k
+                    motivi.append([nome, round(100 * (v - 1))])
+            if pm < 0.99:
+                motivi.append(["gioca", round(100 * (pm - 1))])
+            if abs(m - 1) >= 0.005 or pm < 0.99:
+                fx[slug] = [round(m, 3), round(pm, 3), motivi[:4]]
+        gd["fx"] = fx
+    return rapporto
+
+
 def aggiorna_sport(utente, sport, n_giornate, rapido=False):
     log(f"== {sport}")
     cs = sorare.query(Q_SET, {"sp": sport})["cardSet"]["currentSet"]
@@ -287,7 +363,14 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
                        "l15": g.get("l15"), "ultimi": (g.get("s") or [])[:5], "p": p, "mu": mu, "sd": sd}
         if slug in decisivi:
             out_g[slug]["dec"] = decisivi[slug]  # [azioni per partita stimate, azioni, partite giocate]
+    try:
+        prova_fattori = fattori_partita(sport, {"competizioni": [c["name"] for c in cs["availableCompetitions"]]},
+                                        giornate, partite, giocatori, out_g)
+    except Exception as e:  # i fattori sono un di più: se qualcosa va storto si continua senza
+        log(f"  fattori partita non calcolati: {e!r}")
+        prova_fattori = None
     return {
+        "fattori": prova_fattori,
         "set": {"nome": cs["name"], "fine": cs["endDate"], "oggi": oggi,
                 "competizioni": [c["name"] for c in cs["availableCompetitions"]]},
         "tabellone": {"titolo": board["title"],

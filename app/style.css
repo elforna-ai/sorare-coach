@@ -158,6 +158,10 @@ main { padding: 14px 16px; max-width: 640px; margin: 0 auto; }
 .budget svg.on { fill: var(--gold); }
 .budget span { margin-left: auto; padding-left: 8px; white-space: nowrap; font-size: 12px; color: #d9d1f5; }
 
+.spento { color: var(--mu); font-size: 12px; }
+.sub.fx { gap: 6px; font-size: 11.5px; }
+.sub.fx span.su { color: #7ee0a8; }
+.sub.fx span.giu { color: #ff9a8a; }
 .stelle-agg { grid-column: 1 / -1; margin: -4px 0 0; font-size: 11.5px; color: var(--mu); }
 
 /* ---------- carte della formazione */

@@ -22,9 +22,11 @@ export function candidati(sp, giornata, escludi = new Set(), dopo = 0) {
     const prima = migliori.get(gs);
     if (prima && prima.bonus >= bonus) continue;
     const [fatt, nota] = giornata.disp[gs] || [1, ""];
+    // fattori della partita (avversario, casa/trasferta, precedenti, riposo, compagni assenti)
+    const [fm, fp, fx] = (giornata.fx && giornata.fx[gs]) || [1, 1, []];
     migliori.set(gs, {
       slug, gs, ed, nome: g.n, pos: g.pos, stelle: g.stelle ?? 0, bonus,
-      p: g.p * fatt, mu: g.mu, sd: g.sd, partita, nota, g,
+      p: g.p * fatt * fp, mu: g.mu * fm, sd: g.sd * fm, partita, nota, g, fx,
     });
   }
   const out = [...migliori.values()];
