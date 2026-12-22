@@ -48,7 +48,15 @@ Il bonus capitano si somma al bonus della carta (non verificato).
 
 - Probabilità di giocare: quota delle ultime 10 partite della squadra in cui ha giocato (le recenti pesano di più),
   azzerata se infortunato o squalificato, dimezzata se in dubbio.
-- Punti se gioca: media pesata dei punteggi recenti (pesi 0,85^n), variabilità dai punteggi recenti.
+- Punti se gioca: 30% forma recente (media pesata delle ultime partite, pesi 0,85^n) + 70% media delle ultime
+  40 partite dall'archivio (nella prova sulle partite passate sbaglia meno della sola forma).
+- Fattori della partita (`pipeline/fattori.py`), dall'archivio delle partite della stagione in corso e della
+  precedente (`pipeline/storico.py`, le partite vecchie pesano la metà ogni 150 giorni): avversario per ruolo,
+  casa/trasferta, precedenti contro quella squadra, riposo (back-to-back, turni ravvicinati: punti e probabilità
+  che i più forti giochino), compagni titolari assenti (chi gioca prende più spazio).
+  Ogni aggiornamento fa una prova: fattori stimati sulle partite fino a 4 settimane fa, usati per prevedere le
+  successive; resta acceso solo ciò che riduce l'errore. I numeri della prova sono nella schermata Info.
+  L'archivio si riempie un po' a ogni aggiornamento (60 richieste); la base iniziale è in `pipeline/storico_base/`.
 - Punteggio della carta = punti × (1 + bonus edizione [+ bonus capitano]).
 - Tra le formazioni valide (posti per ruolo, tetto di stelle, un giocatore una volta sola) sceglie quella con la
   probabilità più alta che la somma superi l'obiettivo (approssimazione normale); a parità, più punti attesi.

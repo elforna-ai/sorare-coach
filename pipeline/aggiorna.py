@@ -32,7 +32,7 @@ FORMATI = {
 }
 
 Q_SET = """query($sp: Sport!){ cardSet { currentSet(sport: $sp) { name slug endDate currentMatchday
-  matchdays { date } availableCompetitions { name } } } }"""
+  matchdays { date } availableCompetitions { name slug } } } }"""
 
 Q_BOARD = """query($u: String!, $sp: Sport!){ user(slug: $u) { nickname setBoard(mode: CAREER, sport: $sp) {
   title steps { level target state ... on CareerStep {
@@ -364,7 +364,7 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
         if slug in decisivi:
             out_g[slug]["dec"] = decisivi[slug]  # [azioni per partita stimate, azioni, partite giocate]
     try:
-        prova_fattori = fattori_partita(sport, {"competizioni": [c["name"] for c in cs["availableCompetitions"]]},
+        prova_fattori = fattori_partita(sport, {"competizioni": [c["slug"] for c in cs["availableCompetitions"]]},
                                         giornate, partite, giocatori, out_g)
     except Exception as e:  # i fattori sono un di più: se qualcosa va storto si continua senza
         log(f"  fattori partita non calcolati: {e!r}")

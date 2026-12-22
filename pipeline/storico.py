@@ -16,8 +16,10 @@ import sorare
 
 INIZIO = {"NBA": date(2025, 10, 21), "FOOTBALL": date(2025, 8, 15)}
 
+VERSIONE = 2  # cambia quando cambia il modo di riempire l'archivio: quello vecchio si butta
+
 Q_ELENCO = """query($sp: Sport!, $da: ISO8601DateTime!, $a: ISO8601DateTime!){
-  competitionGames(sport: $sp, fromDate: $da, toDate: $a){ competition { name } games { id statusTyped } } }"""
+  competitionGames(sport: $sp, fromDate: $da, toDate: $a){ competition { slug } games { id statusTyped } } }"""
 Q_PARTITA = """query($id: ID!){ anyGame(id: $id){ id date statusTyped homeTeam { slug } awayTeam { slug }
   ... on Game { homeGoals awayGoals }
   playerGameScores { score positionTyped anyPlayer { slug activeClub { slug } } } } }"""
@@ -25,11 +27,14 @@ Q_PARTITA = """query($id: ID!){ anyGame(id: $id){ id date statusTyped homeTeam {
 
 def _leggi(percorso, leggi_json):
     d = leggi_json(percorso, {})
+    if d.get("versione") != VERSIONE:
+        d = {}
     if not d:  # prima volta: si parte dall'archivio di base salvato nel repository, se c'è
         base = os.path.join(os.path.dirname(__file__), "storico_base", os.path.basename(percorso) + ".gz")
         if os.path.exists(base):
             with gzip.open(base, "rt") as f:
                 d = json.load(f)
+    d["versione"] = VERSIONE
     d.setdefault("finestre", [])
     d.setdefault("da_fare", [])
     d.setdefault("partite", {})
@@ -37,7 +42,7 @@ def _leggi(percorso, leggi_json):
 
 
 def aggiorna(sport, cache_dir, leggi_json, scrivi_json, log, budget=60, competizioni=None):
-    """Aggiunge all'archivio al massimo `budget` richieste (solo le `competizioni` indicate, se date).
+    """Aggiunge all'archivio al massimo `budget` richieste (solo le `competizioni` indicate per slug, se date).
     Restituisce l'archivio."""
     percorso = os.path.join(cache_dir, f"storico_{sport}.json")
     st = _leggi(percorso, leggi_json)
@@ -55,7 +60,7 @@ def aggiorna(sport, cache_dir, leggi_json, scrivi_json, log, budget=60, competiz
                 comp = sorare.query(Q_ELENCO, {"sp": sport, "da": da, "a": a})["competitionGames"]
                 usate += 1
                 for cg in comp:
-                    if competizioni and cg["competition"]["name"] not in competizioni:
+                    if competizioni and cg["competition"]["slug"] not in competizioni:
                         continue
                     for x in cg["games"]:
                         if x["statusTyped"] == "played" and x["id"] not in st["partite"] and x["id"] not in st["da_fare"]:
