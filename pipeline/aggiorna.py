@@ -42,7 +42,7 @@ Q_BOARD = """query($u: String!, $sp: Sport!){ user(slug: $u) { nickname setBoard
 # Tappa in corso della scalata: giorni giocabili e tentativi (vite) rimasti; club (squad) dell'utente
 Q_TAPPA = """query($u: String!, $sp: Sport!, $tz: String!){ user(slug: $u) {
   squad(sport: $sp) { name membersCount currentStepLevel }
-  setLiveTasksTrackStep(sport: $sp) { ... on ThresholdPickerTask { target maxLineupsCount remainingLineupsCount
+  setLiveTasksTrackStep(sport: $sp) { ... on ThresholdPickerTask { aasmState completedAt target maxLineupsCount remainingLineupsCount
     pickableDays(first: 30, timeZone: $tz) { nodes { date } } } } } }"""
 
 Q_SLUG = """query($u: String!, $sp: Sport!, $c: String){ user(slug: $u) {
@@ -323,6 +323,14 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
     t = sorare.query(Q_TAPPA, {"u": utente, "sp": sport, "tz": "Europe/Rome"})["user"]
     tappa = t.get("setLiveTasksTrackStep") or {}
     squad = t.get("squad")
+    # Tappa già superata (es. 150 raggiunti prima che giocassero tutti): Sorare passa subito alla tappa
+    # dopo, ma l'API dà ancora quella vecchia finché la formazione non è chiusa. Si usa l'obiettivo della
+    # tappa giocabile del tabellone; i tentativi della nuova tappa non si leggono, quindi non si mostrano.
+    if tappa and (tappa.get("aasmState") in ("CLAIMED", "COMPLETED") or tappa.get("completedAt")):
+        nuova = next((p for p in passi if p["state"] not in ("CLAIMED", "LOCKED") and p["target"] != tappa.get("target")), None)
+        if nuova:
+            log(f"  tappa {tappa.get('target')} superata: ora obiettivo {nuova['target']}")
+            tappa = dict(tappa, target=nuova["target"], remainingLineupsCount=None, maxLineupsCount=None)
     oggi = cs["currentMatchday"]
     tutte = sorted(m["date"] for m in cs["matchdays"] if m["date"] >= oggi)
     # Club: la giornata in corso e la successiva (se oggi le partite sono già iniziate)
