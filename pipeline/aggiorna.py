@@ -323,14 +323,23 @@ def aggiorna_sport(utente, sport, n_giornate, rapido=False):
     t = sorare.query(Q_TAPPA, {"u": utente, "sp": sport, "tz": "Europe/Rome"})["user"]
     tappa = t.get("setLiveTasksTrackStep") or {}
     squad = t.get("squad")
-    # Tappa già superata (es. 150 raggiunti prima che giocassero tutti): Sorare passa subito alla tappa
-    # dopo, ma l'API dà ancora quella vecchia finché la formazione non è chiusa. Si usa l'obiettivo della
-    # tappa giocabile del tabellone; i tentativi della nuova tappa non si leggono, quindi non si mostrano.
+    # Tappa già superata (es. obiettivo raggiunto prima che giocassero tutti): Sorare passa subito alla tappa
+    # dopo, ma l'API (e a volte il tabellone) danno ancora quella vecchia finché la formazione non è chiusa.
+    # Si passa alla tappa che segue quella superata; i suoi tentativi non si leggono, quindi non si mostrano.
     if tappa and (tappa.get("aasmState") in ("CLAIMED", "COMPLETED") or tappa.get("completedAt")):
-        nuova = next((p for p in passi if p["state"] not in ("CLAIMED", "LOCKED") and p["target"] != tappa.get("target")), None)
-        if nuova:
+        i = next((k for k, p in enumerate(passi) if p["target"] == tappa.get("target")), None)
+        if i is not None and i + 1 < len(passi):
+            nuova = passi[i + 1]
             log(f"  tappa {tappa.get('target')} superata: ora obiettivo {nuova['target']}")
             tappa = dict(tappa, target=nuova["target"], remainingLineupsCount=None, maxLineupsCount=None)
+    # Il tabellone segue la tappa in corso della scalata: quelle prima sono superate
+    if tappa.get("target") is not None:
+        k = next((k for k, p in enumerate(passi) if p["target"] == tappa["target"]), None)
+        if k is not None:
+            passi = [dict(p, state="CLAIMED") if j < k else p for j, p in enumerate(passi)]
+            if passi[k].get("level") != attuale.get("level"):
+                attuale = passi[k]
+                regole, bonus = regole_tappa(attuale)
     oggi = cs["currentMatchday"]
     tutte = sorted(m["date"] for m in cs["matchdays"] if m["date"] >= oggi)
     # Club: la giornata in corso e la successiva (se oggi le partite sono già iniziate)
